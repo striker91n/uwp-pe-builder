@@ -286,10 +286,11 @@ jobs:
       - name: Build dependencies
         run: |
           xcodebuild -version
-          brew install bison meson ninja pkg-config ccache patch
+          brew install bison meson ninja pkg-config ccache
+          command -v patch >/dev/null || echo "WARNING: patch command not in PATH"
           echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
           echo "$(brew --prefix ccache)/bin" >> "$GITHUB_PATH"
-          ccache --version | head -n 1
+          "$(brew --prefix ccache)/bin/ccache" --version | head -n 1
       - name: Cache llvm-mingw macOS
         uses: actions/cache@v4
         with:
