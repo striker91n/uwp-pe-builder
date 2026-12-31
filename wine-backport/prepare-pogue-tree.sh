@@ -47,8 +47,18 @@ for p in "$POGUE_SRC"/patches/wine/*.patch; do
     else
         base="$(basename "$p")"
         case "$base" in
-            # binary icon/font patches (and their dependent script) are not used by PE modules
-            0469-*|0524-*|1737-*) ;;
+            # Binary font patch needed by pogueoverlay.rc at configure/makedep time:
+            # plain `patch` cannot apply GIT binary patches; git apply --binary can.
+            1737-*)
+                say "  applying binary patch $base with git apply --binary"
+                if ! (cd "$OUT" && git apply --binary "$p"); then
+                    echo "ERROR: binary patch failed: $base" >&2
+                    failed=1
+                    break
+                fi
+                ;;
+            # binary icon/logo and win16 runtime download patches are not used by PE modules
+            0469-*|0524-*) ;;
             *) echo "ERROR: patch failed: $base" >&2; tail -20 "$LOG" >&2; failed=1; break ;;
         esac
     fi

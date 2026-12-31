@@ -293,10 +293,22 @@
          return REGDB_E_CLASSNOTREG;
      }
      RegCloseKey(hkey_root);
-@@ -438,6 +693,15 @@
+@@ -438,6 +693,27 @@
  }
  
  /***********************************************************************
++ *      __wine_set_application_sta (combase.@)
++ *
++ * Wine 12's CoreWindow host marks the UI thread as the application STA.
++ * EmuPC's Wine 11.4 combase has no application-STA support; provide the
++ * export so the ported PE modules load and behave as a normal STA.
++ */
++void WINAPI __wine_set_application_sta(void)
++{
++    FIXME("stub\n");
++}
++
++/***********************************************************************
 + *      RoUnregisterForApartmentShutdown (combase.@)
 + */
 +HRESULT WINAPI RoUnregisterForApartmentShutdown(APARTMENT_SHUTDOWN_REGISTRATION_COOKIE cookie)
@@ -331,12 +343,13 @@
      {
 --- a/dlls/combase/combase.spec
 +++ b/dlls/combase/combase.spec
-@@ -318,7 +318,7 @@
+@@ -318,7 +318,8 @@
  @ stub RoTransformError
  @ stub RoTransformErrorW
  @ stdcall RoUninitialize()
 -@ stub RoUnregisterForApartmentShutdown
 +@ stdcall RoUnregisterForApartmentShutdown(ptr)
++@ stdcall __wine_set_application_sta()
  @ stub SetCleanupFlag
  @ stdcall SetErrorInfo(long ptr)
  @ stdcall SetRestrictedErrorInfo(ptr)

@@ -1,0 +1,19 @@
+--- a/dlls/twinapi.appcore/core_input_gen.c
++++ b/dlls/twinapi.appcore/core_input_gen.c
+@@ -11,6 +11,16 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(twinapi);
+ 
++/* Wine 12 added user32!InjectTouchInput; EmuPC's Wine 11.4 user32 does not
++ * export it. The port's fake controller/sticks injection is optional and
++ * unused by the target game, so make the two calls fail cleanly instead of
++ * importing a missing export. */
++static BOOL WINAPI uwp_inject_touch_input( UINT32 count, const POINTER_TOUCH_INFO *contacts )
++{
++    return FALSE;
++}
++#define InjectTouchInput uwp_inject_touch_input
++
+ enum input_event { EV_KEYDOWN, EV_KEYUP, EV_CHAR, EV_PMOVED, EV_PPRESSED, EV_PRELEASED, EV_PWHEEL,
+                    EV_ACTIVATED, EV_VISIBILITY, EV_SIZE, EV_ACCELERATOR, EV_PENTERED, EV_PEXITED, EV_PCAPTURELOST, EV_COUNT };
+ 
