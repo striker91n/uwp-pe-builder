@@ -32,6 +32,7 @@ if [ ! -d "$SRC_DIR/.git" ]; then
 /tools/
 /patches/
 /dxmt/
+/madeira-d3d12/
 /app/Madeira/Madeira.entitlements
 /app/MadeiraJITHelper/MadeiraJITHelper.entitlements
 /app/MadeiraMemoryHost/MemoryHost.entitlements
