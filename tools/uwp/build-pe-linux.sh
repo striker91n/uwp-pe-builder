@@ -221,6 +221,45 @@ apply_patch_set() {
     done
 }
 
+require_source() {
+    local file="$1" marker="$2"
+    if ! grep -qF -- "$marker" "$file"; then
+        echo "ERROR: patched source $file lacks marker: $marker" >&2
+        exit 1
+    fi
+}
+
+require_source_absent() {
+    local file="$1" marker="$2"
+    if grep -qF -- "$marker" "$file"; then
+        echo "ERROR: patched source $file still contains marker: $marker" >&2
+        exit 1
+    fi
+}
+
+binary_has_string() {
+    python3 -c 'import sys
+data = open(sys.argv[1], "rb").read()
+text = sys.argv[2]
+raise SystemExit(0 if (text.encode() in data or text.encode("utf-16le") in data) else 1)' "$1" "$2"
+}
+
+require_binary_string() {
+    local file="$1" marker="$2"
+    if ! binary_has_string "$file" "$marker"; then
+        echo "ERROR: built $(basename "$file") lacks compiled marker: $marker" >&2
+        exit 1
+    fi
+}
+
+require_binary_string_absent() {
+    local file="$1" marker="$2"
+    if binary_has_string "$file" "$marker"; then
+        echo "ERROR: built $(basename "$file") still contains compiled marker: $marker" >&2
+        exit 1
+    fi
+}
+
 configure_wine_tree() {
     local tree="$1" build="$2"
     if [ ! -f "$build/config.status" ]; then
@@ -259,6 +298,42 @@ copy_stripped_dll() {
     cp -f "$built" "$tmp"
     "$STRIP" --strip-debug "$tmp"
     chmod 0644 "$tmp"
+    # Prove the patched code was actually compiled (not a cached/stale object).
+    case "$name" in
+        combase)
+            require_binary_string "$tmp" "AppxManifest.xml"
+            require_binary_string "$tmp" "InProcessServer"
+            require_binary_string "$tmp" "Software\\Wine\\WindowsRuntime\\Packages\\"
+            require_binary_string "$tmp" "microsoft.xbox.dll"
+            require_binary_string "$tmp" "wpnapps.dll"
+            require_binary_string "$tmp" "fail-fast"
+            ;;
+        kernelbase)
+            require_binary_string "$tmp" "AppxManifest.xml"
+            require_binary_string "$tmp" "package manifest in %s."
+            ;;
+        xaudio2_8)
+            require_binary_string "$tmp" "XAudio2: COM multi-threaded apartment"
+            ;;
+        msxml3)
+            require_binary_string "$tmp" "no network access, reporting an error for %s."
+            ;;
+        shcore)
+            require_binary_string "$tmp" "iface %p, data %p, size %lu, read %p."
+            ;;
+        wpnapps)
+            require_binary_string_absent "$tmp" "__wine_init_unix_call"
+            ;;
+        twinapi.appcore)
+            require_binary_string_absent "$tmp" "InjectTouchInput"
+            ;;
+        uwpweb)
+            require_binary_string "$tmp" "web view not available"
+            ;;
+        bcrypt)
+            require_binary_string "$tmp" "SymCryptCallbackRandom"
+            ;;
+    esac
     local dest
     for dest in "$APP_FARM" "$DIST_UWP" "$DIST_PE"; do
         mkdir -p "$dest"
@@ -285,8 +360,50 @@ if [ ${#SEL_EMUPC[@]} -gt 0 ]; then
     echo "== Applying EmuPC 11.4 backport patches =="
     apply_patch_set "$SRC/wine" "$BACKPORT/patches/emupc"
 
+    if in_list combase "${SEL_EMUPC[@]}"; then
+        require_source "$SRC/wine/dlls/combase/roapi.c" "AppxManifest.xml"
+        require_source "$SRC/wine/dlls/combase/roapi.c" "InProcessServer"
+        require_source "$SRC/wine/dlls/combase/roapi.c" "register_current_package"
+        require_source "$SRC/wine/dlls/combase/roapi.c" "RoFailFastWithErrorContext"
+        require_source "$SRC/wine/dlls/combase/roapi.c" "RaiseFailFastException"
+        require_source "$SRC/wine/dlls/combase/combase.spec" "@ stdcall RoFailFastWithErrorContext(long)"
+        require_source "$SRC/wine/dlls/combase/combase.spec" "__wine_set_application_sta"
+    fi
+    if in_list kernelbase "${SEL_EMUPC[@]}"; then
+        require_source "$SRC/wine/dlls/kernelbase/version.c" "package manifest in %s."
+        require_source "$SRC/wine/dlls/kernelbase/version.c" "AppxManifest.xml"
+        require_source "$SRC/wine/dlls/kernelbase/version.c" "GetCurrentPackagePath"
+        require_source "$SRC/wine/include/appmodel.h" "PACKAGE_FAMILY_NAME_MAX_LENGTH"
+    fi
+    if in_list xaudio2_8 "${SEL_EMUPC[@]}"; then
+        require_source "$SRC/wine/libs/faudio/src/FAudio_platform_win32.c" "CoInitializeEx(NULL, COINIT_MULTITHREADED)"
+    fi
+    if in_list msxml3 "${SEL_EMUPC[@]}"; then
+        require_source "$SRC/wine/dlls/msxml3/Makefile.in" "httprequest2.c"
+        require_source "$SRC/wine/dlls/msxml3/factory.c" "clsid_free_threaded_xmlhttp60"
+        require_source "$SRC/wine/dlls/msxml3/httprequest2.c" "httprequest2_Send"
+    fi
+    if in_list shcore "${SEL_EMUPC[@]}"; then
+        require_source "$SRC/wine/dlls/shcore/Makefile.in" "rastream.c"
+        require_source "$SRC/wine/dlls/shcore/shcore.spec" "@ stdcall CreateStreamOverRandomAccessStream(ptr ptr ptr)"
+        require_source "$SRC/wine/dlls/shcore/rastream.c" "CreateStreamOverRandomAccessStream"
+    fi
+
     EMU_BUILD="$SRC/wine/build-i386"
     configure_wine_tree "$SRC/wine" "$EMU_BUILD"
+
+    # The source checkout is fresh on every run while build-i386 comes from
+    # the Actions cache. Remove compiled objects of patched modules (and the
+    # FAudio static library linked into xaudio2_8) so make cannot reuse an
+    # object built from pristine source.
+    for m in "${SEL_EMUPC[@]}"; do
+        if [ -d "$EMU_BUILD/dlls/$m" ]; then
+            find "$EMU_BUILD/dlls/$m" -type f \( -name '*.o' -o -name '*.a' -o -name '*.dll' \) -delete
+        fi
+    done
+    if in_list xaudio2_8 "${SEL_EMUPC[@]}" && [ -d "$EMU_BUILD/libs/faudio" ]; then
+        find "$EMU_BUILD/libs/faudio" -type f \( -name '*.o' -o -name '*.a' \) -delete
+    fi
 
     echo "== Building EmuPC tree host tools and headers =="
     make -C "$EMU_BUILD" -j"$JOBS" tools/all tools/widl/all tools/winebuild/all include/all
@@ -340,7 +457,34 @@ if [ ${#SEL_POGUE[@]} -gt 0 ]; then
         printf '%s\n' "$OVERLAY_HASH" > "$POGUE_TREE/.overlay-hash"
     fi
 
+    if in_list wpnapps "${SEL_POGUE[@]}"; then
+        require_source_absent "$POGUE_TREE/dlls/wpnapps/Makefile.in" "UNIXLIB"
+        require_source_absent "$POGUE_TREE/dlls/wpnapps/Makefile.in" "notify_unix.c"
+        require_source "$POGUE_TREE/dlls/wpnapps/toast.c" "Desktop toast popups are not available"
+    fi
+    if in_list twinapi.appcore "${SEL_POGUE[@]}"; then
+        require_source "$POGUE_TREE/dlls/twinapi.appcore/core_input_gen.c" "uwp_inject_touch_input"
+    fi
+    if in_list uwpweb "${SEL_POGUE[@]}"; then
+        require_source_absent "$POGUE_TREE/dlls/uwpweb/Makefile.in" "pogueweb"
+        require_source "$POGUE_TREE/dlls/uwpweb/engine.c" "web view not available"
+    fi
+    if in_list bcrypt "${SEL_POGUE[@]}"; then
+        require_source_absent "$POGUE_TREE/dlls/bcrypt/Makefile.in" "UNIXLIB"
+        require_source "$POGUE_TREE/dlls/bcrypt/bcrypt_main.c" "get_des_property"
+    fi
+
     configure_wine_tree "$POGUE_TREE" "$POGUE_BUILD"
+
+    for m in "${SEL_POGUE[@]}"; do
+        case "$m" in
+            wpnapps|twinapi.appcore|uwpweb)
+                if [ -d "$POGUE_BUILD/dlls/$m" ]; then
+                    find "$POGUE_BUILD/dlls/$m" -type f \( -name '*.o' -o -name '*.a' -o -name '*.dll' \) -delete
+                fi
+                ;;
+        esac
+    done
 
     echo "== Building wine-pogue tree host tools and headers =="
     make -C "$POGUE_BUILD" -j"$JOBS" tools/all tools/widl/all tools/winebuild/all include/all

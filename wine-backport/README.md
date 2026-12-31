@@ -83,11 +83,13 @@ Two build trees are used, never mixing PE/unix versions inside one binary:
    whose EmuPC fork or existing unixlib matters:
    - `combase` — package class lookup/registration from `AppxManifest.xml`,
      package namespace fallback, `RoUnregisterForApartmentShutdown`,
-     `ApiInformation` routing to `twinapi.appcore`; EmuPC's implicit-MTA and
-     SCM-retry changes are preserved; `CoGetPSClsid` calls
-     `register_current_package()`. Manifest `CLRHost.dll` maps to
-     `C:\windows\system32\wpnapps.dll` and `Microsoft.Xbox.dll` maps to
-     `C:\windows\system32\microsoft.xbox.dll`.
+     `RoFailFastWithErrorContext` implemented (logs and calls
+     `RaiseFailFastException` instead of the old unimplemented stub),
+     `__wine_set_application_sta` stub export, `ApiInformation` routing to
+     `twinapi.appcore`; EmuPC's implicit-MTA and SCM-retry changes are
+     preserved; `CoGetPSClsid` calls `register_current_package()`. Manifest
+     `CLRHost.dll` maps to `C:\windows\system32\wpnapps.dll` and
+     `Microsoft.Xbox.dll` maps to `C:\windows\system32\microsoft.xbox.dll`.
    - `kernelbase` — package identity parsed from `AppxManifest.xml` next to
      the exe (walking up to 8 parent dirs), real SHA-256/base32 publisher id
      (`GAMELOFTSA.Asphalt8AirborneGoldEdition_0pp20fcewvvtj` for the target
@@ -190,11 +192,27 @@ It does not copy DXMT DLLs (`dxgi.dll`, `d3d11.dll`, `d3d10core.dll`,
 `bcryptprimitives.dll`, `mfplat.dll`, `mfreadwrite.dll` or
 `winegstreamer.dll`; those stay from the EmuPC 2.1.4 base IPA.
 
-## Known compile/CI risks to watch in the first run
+### Patch-application and compiled-marker verification
+
+Patch application uses a strict reverse dry-run without GNU patch `--batch`
+(a batch reverse dry-run ignores `-R` and reports success on a pristine tree).
+`build-pe-linux.sh` then checks source markers for every overlay patch, deletes
+compiled objects of patched EmuPC modules (and the FAudio objects linked into
+`xaudio2_8`) so cached build trees cannot reuse unpatched objects, and checks
+compiled DLL markers after the build: `combase` (`AppxManifest.xml`,
+`InProcessServer`, package registry path, `microsoft.xbox.dll`, `wpnapps.dll`,
+`fail-fast`), `kernelbase` (`AppxManifest.xml`, `package manifest in %s.`),
+`xaudio2_8` (`XAudio2: COM multi-threaded apartment`), `msxml3` (offline
+`httprequest2` message), `shcore` (`rastream` trace), `wpnapps` (no
+`__wine_init_unix_call`), `twinapi.appcore` (no `InjectTouchInput`), `uwpweb`
+(stub message) and `bcrypt` (SymCrypt DES path). Any missing marker fails the
+build before artifacts are collected.
+
+## Known compile/CI risks
 
 - pogue modules built on the Wine 12 tree may import a Wine 12 export absent
   from EmuPC 11.4's i386 kernelbase/combase/ntdll; `verify_pe.py` import
-  closure will name any missing symbol. No new unixlib call is expected
+  closure names any missing symbol. No new unixlib call is expected
   (wpnapps' unixlib is removed; bcrypt is SymCrypt/no unixlib).
 - `windows.ui.xaml` may require a declaration added to a shared 11.4 header
   for its own compilation only; the UWP modules are compiled in the pogue

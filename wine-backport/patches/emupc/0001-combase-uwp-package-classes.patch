@@ -293,10 +293,25 @@
          return REGDB_E_CLASSNOTREG;
      }
      RegCloseKey(hkey_root);
-@@ -438,6 +693,27 @@
+@@ -438,6 +693,42 @@
  }
  
  /***********************************************************************
++ *      RoFailFastWithErrorContext (combase.@)
++ *
++ * Called when a WinRT error context is not handled and the process
++ * must terminate immediately, as Windows does with restricted error
++ * information.  EmuPC's combase had this export as a stub, so any
++ * native client (or VCLib) calling it aborted with "unimplemented
++ * function"; route it through Wine's fail-fast path instead.
++ */
++void WINAPI RoFailFastWithErrorContext(HRESULT hr)
++{
++    FIXME("(0x%08lx): fail-fast\n", hr);
++    RaiseFailFastException(NULL, NULL, 0);
++}
++
++/***********************************************************************
 + *      __wine_set_application_sta (combase.@)
 + *
 + * Wine 12's CoreWindow host marks the UI thread as the application STA.
@@ -343,6 +358,15 @@
      {
 --- a/dlls/combase/combase.spec
 +++ b/dlls/combase/combase.spec
+@@ -290,7 +290,7 @@
+ @ stdcall RoActivateInstance(ptr ptr)
+ @ stub RoCaptureErrorContext
+ @ stub RoClearError
+-@ stub RoFailFastWithErrorContext
++@ stdcall RoFailFastWithErrorContext(long)
+ @ stub RoFreeParameterizedTypeExtra
+ @ stub RoGetActivatableClassRegistration
+ @ stdcall RoGetActivationFactory(ptr ptr ptr)
 @@ -318,7 +318,8 @@
  @ stub RoTransformError
  @ stub RoTransformErrorW
