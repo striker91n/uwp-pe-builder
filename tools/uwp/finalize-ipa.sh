@@ -131,11 +131,17 @@ for ent in com.apple.developer.kernel.extended-virtual-addressing \
            com.apple.developer.kernel.increased-debugging-memory-limit; do
   codesign -d --entitlements :- "$APP" 2>/dev/null | grep -q "$ent" || die "app missing $ent"
 done
-for ext in MadeiraJITHelper MadeiraMemoryHost; do
-  [ -d "$APP/PlugIns/$ext.appex" ] || continue
-  codesign -d --entitlements :- "$APP/PlugIns/$ext.appex" 2>/dev/null | grep -q "group.$APP_ID" \
-    || die "$ext missing application-group entitlement"
-done
+if [ -d "$APP/PlugIns/MadeiraJITHelper.appex" ]; then
+  codesign -d --entitlements :- "$APP/PlugIns/MadeiraJITHelper.appex" 2>/dev/null | grep -q "group.$APP_ID" \
+    || die "MadeiraJITHelper missing application-group entitlement"
+fi
+if [ -d "$APP/PlugIns/MadeiraMemoryHost.appex" ]; then
+  mem_ent="$(codesign -d --entitlements :- "$APP/PlugIns/MadeiraMemoryHost.appex" 2>/dev/null || true)"
+  printf '%s' "$mem_ent" | grep -q 'com.apple.developer.kernel.extended-virtual-addressing' \
+    || die "MadeiraMemoryHost missing extended-virtual-addressing entitlement"
+  printf '%s' "$mem_ent" | grep -q 'com.apple.developer.kernel.increased-memory-limit' \
+    || die "MadeiraMemoryHost missing increased-memory-limit entitlement"
+fi
 plutil -lint "$APP/Info.plist" >/dev/null || die "Info.plist lint failed"
 for plist in "$APP"/PlugIns/*.appex/Info.plist; do
   [ -f "$plist" ] || continue
