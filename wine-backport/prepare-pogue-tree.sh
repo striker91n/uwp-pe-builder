@@ -51,7 +51,9 @@ for p in "$POGUE_SRC"/patches/wine/*.patch; do
             # plain `patch` cannot apply GIT binary patches; git apply --binary can.
             1737-*)
                 say "  applying binary patch $base with git apply --binary"
-                if ! (cd "$OUT" && git apply --binary "$p"); then
+                # Stop git from discovering a parent repository (CI workspace);
+                # run outside any repo so paths apply relative to $OUT.
+                if ! (cd "$OUT" && GIT_CEILING_DIRECTORIES="$(dirname "$OUT")" git apply --binary "$p"); then
                     echo "ERROR: binary patch failed: $base" >&2
                     failed=1
                     break

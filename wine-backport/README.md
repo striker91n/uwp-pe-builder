@@ -141,6 +141,24 @@ stubs (`patches/pogue/0001-wpnapps-no-unixlib.patch`). PasswordVault,
 notifications objects/history, sensors, Facebook/Vungle managed-component
 stand-ins and the rest of `wpnapps` are unchanged.
 
+### Wine 12-only exports avoided
+
+Two exports in the wine-pogue PE sources do not exist in EmuPC's Wine 11.4
+DLLs and are handled without changing any 11.4 unix side:
+- `twinapi.appcore/core_input_gen.c` calls `user32!InjectTouchInput`
+  (Wine 12 export; EmuPC 11.4 has it commented out as a stub). The optional
+  synthetic pinch/touch-stick injection is unused by this game and is
+  replaced with a local failing stub
+  (`patches/pogue/0002-twinapi-no-user32-injecttouchinput.patch`).
+- `twinapi.appcore` calls `combase!__wine_set_application_sta`. EmuPC 11.4's
+  combase has no application-STA support; the emupc combase patch adds the
+  export as a no-op stub so the PE import resolves and the UI thread behaves
+  as a normal STA.
+`ClipCursor` (user32) and `GetTickCount` (kernel32) already exist in EmuPC
+11.4. Other cross-module helpers (`__wine_xbl_*`, `CreateDirect3D11*`,
+`__wine_core_*`, storage/media internal helpers) are resolved dynamically or
+between DLLs built together from the pogue tree.
+
 ### `uwpweb` stub
 
 Pogue's `uwpweb.dll` normally imports `pogueweb.dll` and talks to an Electron
