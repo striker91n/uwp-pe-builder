@@ -1,5 +1,5 @@
 # Build/scratch outputs — never commit binaries, IPAs, base sources or logs.
-src/
+/src/
 base/
 dist/
 wine-pogue-src/

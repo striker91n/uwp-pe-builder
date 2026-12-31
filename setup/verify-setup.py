@@ -21,6 +21,7 @@ import re
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # keep __pycache__ (which embeds local paths) out of the repo
 sys.path.insert(0, SCRIPT_DIR)
 import registry_common as rc  # noqa: E402
 
@@ -39,8 +40,7 @@ TOGGLES = [
 ]
 # Public-release scanner patterns (generic; no household strings embedded).
 PRIVATE_PATH_PATTERNS = [
-    re.compile(r"/home/[A-Za-z0-9_.-]+"),
-    re.compile(r"/Users/[A-Za-z0-9_.-]+"),
+    re.compile(r"/(?:home|Users)/[A-Za-z0-9_.-]+"),
     re.compile(r"[A-Za-z]:\\\\?Users\\\\?[A-Za-z0-9_.-]+"),
 ]
 FORBIDDEN_64BIT_KEYS = [

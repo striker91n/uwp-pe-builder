@@ -22,6 +22,7 @@ import os
 import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # avoid __pycache__ with local paths inside the repo
 sys.path.insert(0, SCRIPT_DIR)
 
 import registry_common as rc  # noqa: E402

@@ -80,11 +80,19 @@ sha256_of() {
 }
 
 # --- patches (EmuPC's own first, then overlay/dxmt-patches) ----------------
+PATCH_DIR="${DXMT_PATCHES_DIR:-$ROOT/dxmt-patches}"
+if [ ! -f "$PATCH_DIR/apply.sh" ] && [ -n "${OVERLAY_DIR:-}" ]; then
+    PATCH_DIR="$OVERLAY_DIR/dxmt-patches"
+fi
+if [ ! -f "$PATCH_DIR/apply.sh" ]; then
+    echo "build-dxmt: dxmt-patches/apply.sh not found (set DXMT_PATCHES_DIR)" >&2
+    exit 2
+fi
 if [ -f "$EMUPC_DIR/build/dxmt-patches/apply.sh" ]; then
     bash "$EMUPC_DIR/build/dxmt-patches/apply.sh" || \
         echo "build-dxmt: note: EmuPC dxmt-patches/apply.sh returned non-zero (already applied?)"
 fi
-bash "$ROOT/dxmt-patches/apply.sh" "$DXMT_DIR"
+bash "$PATCH_DIR/apply.sh" "$DXMT_DIR"
 
 # --- setup the meson build dir if needed -----------------------------------
 meson_setup_dxmt() {
@@ -157,7 +165,7 @@ fi
 
 # --- compile the two i386 targets ------------------------------------------
 # Re-run the overlay patch step in case FULL=1 re-ran EmuPC's apply (no-op if already applied).
-bash "$ROOT/dxmt-patches/apply.sh" "$DXMT_DIR" >/dev/null
+bash "$PATCH_DIR/apply.sh" "$DXMT_DIR" >/dev/null
 
 SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}" \
     meson compile -C "$DXMT_BUILD_DIR" -j "$JOBS" \
