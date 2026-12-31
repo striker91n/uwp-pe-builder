@@ -163,7 +163,8 @@ rm -f "$OUT_ABS"
 ( cd "$WORK/unpack" && COPYFILE_DISABLE=1 /usr/bin/zip -qry "$OUT_ABS" Payload ) \
   || die "zip failed"
 unzip -tq "$OUT_ABS" >/dev/null || die "unzip -t failed"
-if unzip -Z1 "$OUT_ABS" | grep -qE '(^|/)(__MACOSX|\.DS_Store)(/|$)'; then
+unzip -Z1 "$OUT_ABS" > "$WORK/ziplist.txt" || die "cannot list output IPA"
+if grep -qE '(^|/)(__MACOSX|\.DS_Store)(/|$)' "$WORK/ziplist.txt"; then
   die "IPA contains macOS metadata entries"
 fi
 
