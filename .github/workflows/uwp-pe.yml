@@ -275,8 +275,10 @@ jobs:
       CCACHE_NOHASHDIR: "1"
       CCACHE_BASEDIR: ${{ github.workspace }}
       CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
-      CC: ccache clang
-      CXX: ccache clang++
+      # Do not set CC/CXX to "ccache clang": Wine's configure on macOS then
+      # treats the host compiler probe as cross and fails. Meson picks up
+      # ccache automatically from PATH for native build-osx.txt, and
+      # build-dxmt.sh writes ccache into the i686 cross file explicitly.
       DXMT_RECONFIGURE: "1"
     steps:
       - uses: actions/checkout@v4
