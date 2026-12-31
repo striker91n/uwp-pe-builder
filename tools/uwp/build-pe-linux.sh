@@ -336,6 +336,9 @@ copy_stripped_dll() {
         uwpweb)
             require_binary_string "$tmp" "web view not available"
             ;;
+        windows.web)
+            require_binary_string "$tmp" "freeing content %p."
+            ;;
         bcrypt)
             require_binary_string "$tmp" "SymCryptCallbackRandom"
             ;;
@@ -475,6 +478,11 @@ if [ ${#SEL_POGUE[@]} -gt 0 ]; then
         require_source_absent "$POGUE_TREE/dlls/uwpweb/Makefile.in" "pogueweb"
         require_source "$POGUE_TREE/dlls/uwpweb/engine.c" "web view not available"
     fi
+    if in_list windows.web "${SEL_POGUE[@]}"; then
+        require_source "$POGUE_TREE/dlls/windows.web/http.c" "static void content_free( void *context )"
+        require_source "$POGUE_TREE/dlls/windows.web/http.c" "content_free, out"
+        require_source_absent "$POGUE_TREE/dlls/windows.web/http.c" "(void (*)( void * ))content_Release"
+    fi
     if in_list bcrypt "${SEL_POGUE[@]}"; then
         require_source_absent "$POGUE_TREE/dlls/bcrypt/Makefile.in" "UNIXLIB"
         require_source "$POGUE_TREE/dlls/bcrypt/bcrypt_main.c" "get_des_property"
@@ -484,7 +492,7 @@ if [ ${#SEL_POGUE[@]} -gt 0 ]; then
 
     for m in "${SEL_POGUE[@]}"; do
         case "$m" in
-            wpnapps|twinapi.appcore|uwpweb)
+            wpnapps|twinapi.appcore|uwpweb|windows.web)
                 if [ -d "$POGUE_BUILD/dlls/$m" ]; then
                     find "$POGUE_BUILD/dlls/$m" -type f \( -name '*.o' -o -name '*.a' -o -name '*.dll' \) -delete
                 fi

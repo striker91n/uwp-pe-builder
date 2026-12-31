@@ -1,0 +1,23 @@
+--- a/dlls/windows.web/http.c
++++ b/dlls/windows.web/http.c
+@@ -3011,10 +3011,19 @@
+     return hr;
+ }
+ 
++/* async_start's free-context callback is plain C (cdecl), while content_Release is a COM method
++ * (WINAPI/stdcall). Calling the method through a cdecl wrapper keeps the async operation release
++ * stack balanced; passing it directly leaves 4 extra bytes on the stack and crashes on return. */
++static void content_free( void *context )
++{
++    TRACE( "freeing content %p.\n", context );
++    content_Release( (IHttpContent *)context );
++}
++
+ static HRESULT content_start( struct content *impl, const IID *iid, enum async_kind kind, async_work work, void **out )
+ {
+     IHttpContent_AddRef( &impl->IHttpContent_iface );
+-    return async_start( iid, kind, work, impl, NULL, (void (*)( void * ))content_Release, out );
++    return async_start( iid, kind, work, impl, NULL, content_free, out );
+ }
+ 
+ static HRESULT buffer_all_work( void *data, union async_result *result )

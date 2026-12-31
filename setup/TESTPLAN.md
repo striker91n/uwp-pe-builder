@@ -242,3 +242,24 @@ lead; do not mark a partial milestone as passed.
   cleanly. Needs build-ci/wine-arch rebuild/verification of patch application
   and `RoFailFastWithErrorContext` handling before another device launch.
 - **M2–M8**: not run (blocked by M1 failure).
+
+### Update — candidate build 1002 (2026-12-31T16:54Z)
+
+- **Install**: PASS. Candidate `2.1.4` build `1002` installed over replacement with the same
+  data container; one app directory; all 36 final-manifest PE hashes/sizes verified
+  (including `combase.dll` `832a71ab…`, `kernelbase.dll` `8cd89f2d…`); prefix
+  registry/components/GameConfigs/library/game payload unchanged.
+- **M1**: PASS on logs. `[build] v2.1.4 (1002)`; app-local native VCLibs/DLLs loaded;
+  no `fixme:ver` package stubs and no `RoFailFastWithErrorContext` abort;
+  package identity/LocalState created under the expected PFN; process alive >211 s.
+- **M2**: evidence present but **not certified**. XAML Application/Window/Page/controls,
+  CoreWindow activation, DXGI/core swapchain (`hwnd=0x2002a`, 1152x800),
+  `[swap-win]`, `[winios] ... presents through Metal`, `[launch-view] dismissed
+  reason=present`, ~60 Hz present pacing, and LocalState cache/settings written.
+  No explicit `[corewindow] created hwnd=` line in the log.
+- **Anomaly / stop**: one `Unhandled page fault on execute access to 1DCCCDD0`
+  in thread 0054 with stack in `windows.web.dll` (`NtTerminateProcess
+  exit_code=0xc0000005`); session summary flags "A program crashed", while the
+  main process continued presenting at ~60 Hz through t+211 s. Testing stopped
+  after this first anomaly; no retry, no screenshots for M2 (one install-alert
+  screenshot was used to tap the replace button). M3–M8 not run.

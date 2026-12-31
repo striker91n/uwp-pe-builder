@@ -161,6 +161,21 @@ DLLs and are handled without changing any 11.4 unix side:
 `__wine_core_*`, storage/media internal helpers) are resolved dynamically or
 between DLLs built together from the pogue tree.
 
+### `windows.web` async content release calling convention
+
+Pogue's `dlls/windows.web/http.c` passes `content_Release` (a COM method,
+`WINAPI`/stdcall, `ret 4`) as `async_start`'s free-context callback, whose type
+is a plain C cdecl function pointer. When an `HttpStringContent`-backed async
+operation is released, `async_Release` calls it and then also adds `esp,4`;
+the stack ends up 4 bytes high and the epilogue pops a return address as EBP
+and the operation pointer as EIP, crashing on execute access to the freed
+operation object (observed in candidate 1002 as `page fault ... 1DCCCDD0`,
+thread 0054, `windows.web.dll+0x119fb`/`+0x10d6e`). The first request without
+a body did not hit it; the news POST with `HttpStringContent` did.
+`patches/pogue/0003-windows.web-content-release-convention.patch` adds a
+cdecl `content_free` wrapper (`TRACE("freeing content %p.\n", context)`) that
+calls `content_Release`, and passes the wrapper to `async_start`.
+
 ### `uwpweb` stub
 
 Pogue's `uwpweb.dll` normally imports `pogueweb.dll` and talks to an Electron
@@ -204,9 +219,10 @@ compiled DLL markers after the build: `combase` (`AppxManifest.xml`,
 `fail-fast`), `kernelbase` (`AppxManifest.xml`, `package manifest in %s.`),
 `xaudio2_8` (`XAudio2: COM multi-threaded apartment`), `msxml3` (offline
 `httprequest2` message), `shcore` (`rastream` trace), `wpnapps` (no
-`__wine_init_unix_call`), `twinapi.appcore` (no `InjectTouchInput`), `uwpweb`
-(stub message) and `bcrypt` (SymCrypt DES path). Any missing marker fails the
-build before artifacts are collected.
+`__wine_init_unix_call`), `twinapi.appcore` (no `InjectTouchInput` import),
+`uwpweb` (stub message), `windows.web` (`freeing content %p.` cdecl wrapper
+marker) and `bcrypt` (SymCrypt DES path). Any missing marker fails the build
+before artifacts are collected.
 
 ## Known compile/CI risks
 
