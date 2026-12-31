@@ -80,10 +80,20 @@ printf '%s\n' "258ee82ad718322ea7d3311b32f29fd2fd3f9360" > "$OUT/.wine-pogue-com
 say "Applying wine-backport overlay patches and files"
 for p in "$BACKPORT"/patches/pogue/*.patch; do
     [ -f "$p" ] || continue
-    if patch -d "$OUT" -p1 -R --dry-run --batch >/dev/null 2>&1; then
+    # Strict reverse check: --batch makes GNU patch ignore -R and return 0 on
+    # an unapplied patch ("Unreversed patch detected! Ignoring -R."), so do
+    # not use --batch for the reverse dry-run.
+    if patch -d "$OUT" -p1 -R --dry-run --fuzz=0 --no-backup-if-mismatch < "$p" >/dev/null 2>&1; then
         say "  $(basename "$p") already applied"
     else
-        patch -d "$OUT" -p1 --batch --forward --no-backup-if-mismatch < "$p"
+        if ! patch -d "$OUT" -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$p"; then
+            echo "ERROR: overlay pogue patch failed to apply: $(basename "$p")" >&2
+            exit 1
+        fi
+        if ! patch -d "$OUT" -p1 -R --dry-run --fuzz=0 --no-backup-if-mismatch < "$p" >/dev/null 2>&1; then
+            echo "ERROR: overlay pogue patch verification failed: $(basename "$p")" >&2
+            exit 1
+        fi
     fi
 done
 if [ -d "$BACKPORT/files/pogue" ]; then

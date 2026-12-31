@@ -200,11 +200,23 @@ apply_patch_set() {
     local p
     for p in "$patchdir"/*.patch; do
         [ -f "$p" ] || continue
-        if patch -d "$dir" -p1 -R --dry-run --batch >/dev/null 2>&1; then
+        # Strict reverse check: do NOT use --batch here. GNU patch with
+        # `-R --dry-run --batch` ignores -R when the patch is not applied yet
+        # and exits 0 ("Unreversed patch detected! Ignoring -R."), which made
+        # every patch look "already applied" and built pristine sources.
+        if patch -d "$dir" -p1 -R --dry-run --fuzz=0 --no-backup-if-mismatch < "$p" >/dev/null 2>&1; then
             echo "  already applied: $(basename "$p")"
         else
             echo "  applying: $(basename "$p")"
-            patch -d "$dir" -p1 --batch --forward --no-backup-if-mismatch < "$p"
+            if ! patch -d "$dir" -p1 --batch --forward --fuzz=0 --no-backup-if-mismatch < "$p"; then
+                echo "ERROR: patch failed to apply cleanly: $(basename "$p")" >&2
+                exit 1
+            fi
+            # Verify it is now applied (reverse check must pass strictly).
+            if ! patch -d "$dir" -p1 -R --dry-run --fuzz=0 --no-backup-if-mismatch < "$p" >/dev/null 2>&1; then
+                echo "ERROR: patch verification failed after apply: $(basename "$p")" >&2
+                exit 1
+            fi
         fi
     done
 }

@@ -106,20 +106,20 @@ jobs:
         with:
           path: src/toolchains/llvm-mingw-20260421-ucrt-ubuntu-22.04-x86_64
           key: llvm-mingw-20260421-ubuntu-22.04-x86_64-v1
-      - name: Cache Wine i386 + wine-pogue build trees (exact overlay hash only)
+      - name: Cache Wine build trees (exact overlay hash only, v2 after patch-apply fix)
         uses: actions/cache@v4
         with:
           path: |
             src/wine/build-i386
             src/.uwp-work
-          key: wine-i386-wp258ee82-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
-      - name: Restore ccache (Linux Wine)
+          key: wine-i386-v2-wp258ee82-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Restore ccache (Linux Wine, v2)
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-v2-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
           restore-keys: |
-            ccache-linux-wine-ubuntu24.04-llvmingw20260421-
+            ccache-linux-wine-ubuntu24.04-llvmingw20260421-v2-
       - name: Prepare pinned sources and overlay
         run: bash tools/uwp/prepare-source.sh
       - name: Configure ccache compiler wrappers
@@ -145,13 +145,13 @@ jobs:
       - name: Show ccache stats
         if: always()
         run: ccache -s || true
-      - name: Save ccache (Linux Wine)
+      - name: Save ccache (Linux Wine, v2)
         if: always()
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
           path: .ccache
-          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-v2-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
       - name: Fetch pinned base IPA
         run: |
           mkdir -p base
@@ -171,9 +171,13 @@ jobs:
             --pe-dir dist/pe/i386-windows \
             --out dist/pe/manifest.json \
             --base-tag "${EMUPC_TAG}" --base-commit "${EMUPC_COMMIT}"
+      - name: Functional gate on patched UWP DLLs (must fail on unpatched stubs)
+        run: |
+          python3 tools/uwp/check_uwp_pe.py --pe-dir dist/pe/i386-windows
       - name: Stage finalizer inputs
         run: |
-          cp tools/uwp/finalize-ipa.sh tools/uwp/verify_pe.py tools/uwp/privacy_scan.py dist/pe/
+          cp tools/uwp/finalize-ipa.sh tools/uwp/verify_pe.py tools/uwp/privacy_scan.py \
+             tools/uwp/check_uwp_pe.py dist/pe/
           mkdir -p dist/pe/entitlements dist/pe/notices
           cp src/app/Madeira/Madeira.entitlements dist/pe/entitlements/
           cp src/app/MadeiraJITHelper/MadeiraJITHelper.entitlements dist/pe/entitlements/
@@ -436,7 +440,7 @@ jobs:
             [ -f "pe/i386-windows/$req" ] || { echo "::error::DXMT artifact missing $req"; exit 1; }
           done
           cp artifacts/pe-wine/finalize-ipa.sh artifacts/pe-wine/verify_pe.py \
-             artifacts/pe-wine/privacy_scan.py pe/
+             artifacts/pe-wine/privacy_scan.py artifacts/pe-wine/check_uwp_pe.py pe/
           cp -r artifacts/pe-wine/entitlements pe/entitlements
           cp -r artifacts/pe-wine/notices pe/notices
       - name: Fetch pinned base IPA
@@ -451,6 +455,7 @@ jobs:
             --pe-dir pe/i386-windows \
             --out pe/manifest.json \
             --base-tag "${EMUPC_TAG}" --base-commit "${EMUPC_COMMIT}"
+          python3 pe/check_uwp_pe.py --pe-dir pe/i386-windows
       - name: Finalize/re-sign/verify IPA
         env:
           EXPECTED_BASE_SHA256: ${{ env.EMUPC_IPA_SHA256 }}

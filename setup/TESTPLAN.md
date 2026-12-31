@@ -217,3 +217,28 @@ across two launches, performance/stability acceptable on iPad14,8 M2/8 GB, and
 final on-disk game hashes unchanged. Any open failure is listed with log
 evidence (scrubbed) and either re-tested after one fix or escalated to the
 lead; do not mark a partial milestone as passed.
+
+## 8. Execution status (2026-12-31)
+
+- **M0/M0.5/Stage A/B**: PASS. Official EmuPC 2.1.4 (build 50) and candidate
+  `2.1.4-uwp.1001` installed in LiveContainer with the same data container;
+  data configs/registry preserved; candidate manifest PE files verified.
+- **M1 first boot**: **FAILED (stopped after first launch, no retry).** Game
+  payload (20,139 files / 5,222,803,715 B), five private VCLibs x86 DLLs, mod
+  DLL (inactive), merged WinRT registry (`VERIFY_OK: 3594/3594; CoreWindow
+  blocks=2`), components file, library entry (`Games/Asphalt8/Asphalt8.exe`,
+  Direct/1152x800/Fit/60) and m1m2 debug GameConfig were installed and verified
+  remotely. Build 1001 launched `Asphalt8.exe` directly and loaded native
+  app-local VCLibs/DLLs, then failed in package identity/storage:
+  `GetCurrentPackagePath`/`GetCurrentPackageFamilyName` are still FIXME stubs,
+  `Windows.Storage.ApplicationData` activation raised `RoOriginateError
+  0x80073d54`, and `combase.dll.RoFailFastWithErrorContext` is unimplemented
+  (abort; process exit 0x80000100). No manifest/PFN parse, XAML, CoreWindow,
+  swapchain, or present logs were reached. A secondary native CFNetwork/
+  libsqlite3 crash occurred in the host app after Wine exited.
+- **Blocking evidence**: installed `kernelbase.dll`/`combase.dll` hashes match
+  the candidate manifest, but the binaries lack the expected package-identity/
+  manifest-registration patch strings; overlay patches exist and dry-run
+  cleanly. Needs build-ci/wine-arch rebuild/verification of patch application
+  and `RoFailFastWithErrorContext` handling before another device launch.
+- **M2–M8**: not run (blocked by M1 failure).
