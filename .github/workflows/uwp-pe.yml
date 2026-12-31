@@ -177,7 +177,7 @@ jobs:
       - name: Stage finalizer inputs
         run: |
           cp tools/uwp/finalize-ipa.sh tools/uwp/verify_pe.py tools/uwp/privacy_scan.py \
-             tools/uwp/check_uwp_pe.py dist/pe/
+             tools/uwp/check_uwp_pe.py tools/uwp/check_imports.py dist/pe/
           mkdir -p dist/pe/entitlements dist/pe/notices
           cp src/app/Madeira/Madeira.entitlements dist/pe/entitlements/
           cp src/app/MadeiraJITHelper/MadeiraJITHelper.entitlements dist/pe/entitlements/
@@ -440,7 +440,8 @@ jobs:
             [ -f "pe/i386-windows/$req" ] || { echo "::error::DXMT artifact missing $req"; exit 1; }
           done
           cp artifacts/pe-wine/finalize-ipa.sh artifacts/pe-wine/verify_pe.py \
-             artifacts/pe-wine/privacy_scan.py artifacts/pe-wine/check_uwp_pe.py pe/
+             artifacts/pe-wine/privacy_scan.py artifacts/pe-wine/check_uwp_pe.py \
+             artifacts/pe-wine/check_imports.py pe/
           cp -r artifacts/pe-wine/entitlements pe/entitlements
           cp -r artifacts/pe-wine/notices pe/notices
       - name: Fetch pinned base IPA
