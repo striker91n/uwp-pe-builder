@@ -380,7 +380,9 @@ jobs:
 
   finalize-ipa:
     needs: [preflight, wine-i386, dxmt-i386, modmenu]
-    if: ${{ always() && !failure() && !cancelled() && (github.event_name == 'push' || inputs.finalize_ipa) }}
+    # Require successful Wine and DXMT builds: the candidate must contain the
+    # patched i386 dxgi.dll + d3d11.dll (never finalize a farm without them).
+    if: ${{ always() && needs.preflight.result == 'success' && needs.wine-i386.result == 'success' && needs.dxmt-i386.result == 'success' && (github.event_name == 'push' || inputs.finalize_ipa) }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -398,17 +400,19 @@ jobs:
         run: |
           mkdir -p pe/i386-windows
           cp artifacts/pe-wine/i386-windows/* pe/i386-windows/
-          if [ -d artifacts/pe-dxmt/i386-windows ]; then
-            for f in artifacts/pe-dxmt/i386-windows/*; do
-              [ -f "$f" ] || continue
-              b="$(basename "$f")"
-              if [ -f "pe/i386-windows/$b" ] && ! cmp -s "$f" "pe/i386-windows/$b"; then
-                echo "::error::conflicting PE file between artifacts: $b"
-                exit 1
-              fi
-              cp -f "$f" "pe/i386-windows/$b"
-            done
-          fi
+          [ -d artifacts/pe-dxmt/i386-windows ] || { echo "::error::missing pe-dxmt artifact"; exit 1; }
+          for f in artifacts/pe-dxmt/i386-windows/*; do
+            [ -f "$f" ] || continue
+            b="$(basename "$f")"
+            if [ -f "pe/i386-windows/$b" ] && ! cmp -s "$f" "pe/i386-windows/$b"; then
+              echo "::error::conflicting PE file between artifacts: $b"
+              exit 1
+            fi
+            cp -f "$f" "pe/i386-windows/$b"
+          done
+          for req in dxgi.dll d3d11.dll; do
+            [ -f "pe/i386-windows/$req" ] || { echo "::error::DXMT artifact missing $req"; exit 1; }
+          done
           cp artifacts/pe-wine/finalize-ipa.sh artifacts/pe-wine/verify_pe.py \
              artifacts/pe-wine/privacy_scan.py pe/
           cp -r artifacts/pe-wine/entitlements pe/entitlements
