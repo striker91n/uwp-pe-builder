@@ -1302,7 +1302,12 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lPara
         case WM_ERASEBKGND:
             return 1;
         case WM_MOUSEACTIVATE:
-            return MA_ACTIVATE;
+            /* Deliver the click without the default activation path: in a
+             * game-mode session that activation can fail, and Windows then
+             * discards the button-down while still sending the button-up.
+             * MA_NOACTIVATE keeps pill taps and panel clicks reliable while
+             * expanded; the overlay raises itself when the panel opens. */
+            return MA_NOACTIVATE;
         case WM_TIMER:
             if (wParam == 1) {
                 bool changed = false;

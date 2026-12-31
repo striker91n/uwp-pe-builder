@@ -263,3 +263,55 @@ lead; do not mark a partial milestone as passed.
   main process continued presenting at ~60 Hz through t+211 s. Testing stopped
   after this first anomaly; no retry, no screenshots for M2 (one install-alert
   screenshot was used to tap the replace button). M3–M8 not run.
+
+### Update — candidate build 1003 (2026-12-31T17:27Z)
+
+- **Install**: PASS. `2.1.4` build `1003` installed over replacement with the same
+  data container; one app directory; all 36 final-manifest PE hashes/sizes verified
+  (including `windows.web.dll` `6e28bd3a…`, `combase.dll` `8b69813b…`,
+  `kernelbase.dll` `0651c064…`); payload/VCLibs/registry/components/GameConfigs/
+  library intact; prefix registry re-verifies `3594/3594; CoreWindow blocks=2`.
+- **M2**: **PASS (clean)**. XAML app/page/Window/SwapChainPanel activation,
+  CoreWindow activation, DXGI/core swapchain (`hwnd=0x2002a`, 1152x800),
+  `[swap-win]`, `[winios] ... presents through Metal`, `[swap-diag]`,
+  `[launch-view] dismissed reason=present`, ~60 Hz promotes, process alive
+  >120 s, audio active; no `Unhandled page fault`/`1DCCCDD0`/`c0000005`/crash.
+  The regenerated session summary for this run: `Problems found: none of the
+  known signs.`
+- **M3**: **BLOCKED — first-run XAML gate not visible/usable.** Launched once on
+  a fresh empty LocalState (backup of M2 disposable state retained; new state
+  populated with `SaveFile.dat`, `profile`, `localprofile`, `settings`,
+  `WCPCacheFile.data`). Stable >211 s, 60 Hz, audio active, no crash, but XAML
+  logs only show base app objects/controls (Application/Page/Grid/Window/
+  SwapChainPanel/Image/TextBlock/Canvas/WebView/MediaElement) and **no
+  TextBox/TextChanging/Button/registration controls**. One private screenshot
+  (logs/AX could not decide visibility) shows only the game "WHAT'S NEW!"
+  news UI; AX exposes only the EmuPC HUD `Game menu` button. Main menu/input
+  not confirmed. Stopped per instruction for Winios minimal game-mode XAML
+  layer escalation (see §4); do not retry blindly. M4–M8 not run.
+
+### Update — 1003 M3 continuation (2026-12-31T17:36Z)
+
+- **M3: PASS with caveat (D3D-only flow).** On the same fresh LocalState,
+  dismissed the "WHAT'S NEW!" news popup -> Daily Login Bonus (`CLAIM`) ->
+  GAMELOFT BARCELONA loading -> new-player ICELAND tutorial pause menu
+  (`QUIT RACE` -> confirm `YES`) -> **main menu**, stable >60 s and process
+  alive >391 s, 60 Hz, audio active, no crash; session summary: `Problems
+  found: none of the known signs.`
+- XAML logs still show only base app objects/controls (Application/Page/Grid/
+  Window/SwapChainPanel/TextBlock/Image/Canvas/WebView/MediaElement); no
+  `TextBox`/`TextChanging`/`Button`/`CheckBox`/`ProgressRing`/registration
+  controls; no XAML age/terms/registration gate, no blocking WebView/IGP
+  dialog. The XAML host layer remains hidden/unneeded for this repack's flow;
+  caveat recorded (Winios XAML work only if a later flow requires it).
+- **M4 not verified**: one main-menu `PLAY` tap did not transition within 8 s;
+  stopped without retry. No mod menu test. Device stopped cleanly (no
+  EmuPC/LiveContainer); battery charging; temp HTTPS server/cert removed.
+
+### Update — 1003 M5/M5b mod menu + selftest (2026-12-31T18:00Z)
+
+- **Backups/preflight**: private pre-M5 backup of GameConfigs/plists/registry + 41 top-level disposable LocalState files retained; mod DLL hash verified; device battery preflight 38% (not charging; no external power reported).
+- **M6 selftest (partial M6, disposable LocalState)**: `.mod.cfg` + `env.A8MOD_SELFTEST = 1` on build 1003. Logs: `[inproc] loaded Asphalt8ModMenu.dll`, `[inproc] A8ModMenuStart called`; mod log `Attached pid=32 base=0x400000 (in-process)`, `SELFTEST: in-process attach`, **19/19** toggles `enable=ok state=on disable=ok restored=ok`, `SELFTEST combo: credits=ok enable_failures=0 game_alive=yes`, `SELFTEST combo: restored=ok`, **`SELFTEST: PASS (0 failures)` / `SELFTEST RESULT: PASS`**; game alive at 60 Hz (`[promote] link ran 602 ticks ... 60.0 Hz`, `[freeze] alive t+60s`), no crash/fault. Full M6 manual in-game per-toggle/race checks not run yet.
+- **M5b overlay (normal mod cfg, selftest off)**: initial run found collapsed MOD pill taps swallowed (`WM_MOUSEACTIVATE` returned `MA_ACTIVATE`; EmuPC game-mode activation failed and ate `WM_LBUTTONDOWN`; only `WM_LBUTTONUP` arrived). Overlay source patched to return `MA_NOACTIVATE`; rebuilt `Asphalt8ModMenu.dll` sha256 `d7c984065ab8236b11d861920d5e681e61c1657853c518acc31acb237604f458` and uploaded. Re-test PASS: `[inproc] loaded`; pill visible `96x48`; tap pill → `Window shown (panel)` (panel 840×640 visible); tap **No Traffic** → `ON inject 0xAC4DA cave=0x10000 code=16`, `UI toggle 16 -> ON`; tap again → `OFF inject 0xAC4DA`, `UI toggle 16 -> OFF`; tap `X` → `Window collapsed to pill`; tap pill again → `Window shown (panel)`; tap `Exit` → `Exit: patches restored=ok`, `Trainer exiting`, overlay gone and game main menu still alive/presenting; no crash/fault; `Asphalt8.exe` hash unchanged (`8c3cc3c8…`). No persistent save-affecting toggle used; F5/drag/credits-edit not exercised this pass; no race test; M4 remains unverified.
+- **Status**: M5 core overlay/tap/toggle/collapse/Exit checks **PASS** (F5/drag/credits-edit extras not exercised); M6 selftest **PASS** (full manual M6 matrix pending). Source fix `overlay/modmenu/src/main.cpp` + this TESTPLAN are staged for build-ci commit/push and modmenu rebuild.
+- **Cleanup**: app stopped; no EmuPC/LiveContainer, no temp HTTPS server/cert; port 8792 free. Device battery **33%**, charging/external power not reported — plug in before further device runs.
