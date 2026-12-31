@@ -209,7 +209,7 @@ Destination (`C:\Games\Asphalt8\Asphalt8.exe` is the library entry):
 |---|---|
 | `gameconfigs/eb06f6c1326a1843.cfg` | M1–M4 baseline: `env.MADEIRA_EC_HOOK_TRACE=0`, VCLibs override, baseline WINEDEBUG `err+all,err-virtual,fixme-d3dcompiler`; commented diagnostic WINEDEBUG variants, offline/foreground/composition diagnostics and optional mod env are included as commented lines only. |
 | `gameconfigs/eb06f6c1326a1843.m1m2-debug.cfg` | M1/M2 diagnostic boot: adds `err+combase,warn+combase,fixme+combase,err+xaml,fixme+xaml,err+twinapi,fixme+twinapi,err+wpnapps,err+module,warn+module,trace+loaddll,trace+loadorder`. Remove after diagnosis. |
-| `gameconfigs/eb06f6c1326a1843.mod.cfg` | M5/M6 mod-enabled runs: adds gfx-wow64's `env.MADEIRA_INPROC_DLL = Asphalt8ModMenu.dll` and `env.MADEIRA_TOUCH_MOUSE = 1`; `env.A8MOD_SELFTEST = 1` is present only as a commented line for the disposable-save selftest launch. |
+| `gameconfigs/eb06f6c1326a1843.mod.cfg` | M5/M6 mod-enabled runs: adds gfx-wow64's `env.MADEIRA_INPROC_DLL = Asphalt8ModMenu.dll` and `env.MADEIRA_TOUCH_MOUSE = 1`; optional `env.A8MOD_START = panel` and `env.A8MOD_SELFTEST = 1` are present only as commented lines (selftest only on a disposable-save launch). |
 
 All templates intentionally omit 64-bit-only memory flags (`pool-split`,
 `MADEIRA_X64_IMAGE_NOCOPY`, `POOL_*_IMAGES`, `SC_PA_POOLS`, `RDR2_VA_HOLD`,

@@ -59,10 +59,10 @@ file service (read-only).
 |---|---|
 | Build / launch | `[build]`, `[library] ml1163 start=direct`, `[game-cfg]`, `[madeira-env] game`, `[exec-report]`, `exit-report`, `[WineProc]` |
 | Memory / WoW64 | `[jit-pool] EXHAUSTED`, `[dll-missing]`, `[wow-window]`, `[exec-recover]`, `[swap]`, `c0000017`, `c0000005`, `c0000409`, `wine: Unhandled page fault`, `[avail-phys]` |
-| Presentation / graphics | `[swap-diag]`, `[dcomp]`, `[corewindow] created hwnd=`, `[corewindow] swapchain`, `[swap-win]`, `[winios] presents through Metal`, `[winios] metal layer created`, `[PRESENT_GAP]` |
+| Presentation / graphics | `[swap-diag]` (including `SetMatrixTransform`), `[dcomp]`, `[corewindow] created hwnd=`, `[corewindow] swapchain how=forcorewindow`, `[composition] swapchain how=core|panel`, `[composition] no WineCoreWindow in this process`, `[swap-win]`, `[winios] presents through Metal`, `[winios] metal layer created`, `[PRESENT_GAP]` |
 | UWP host / loader | `err:combase` (class not found/registration), `err:xaml`/`fixme:xaml`, `err:twinapi`/`fixme:twinapi`, `err:wpnapps`, `err:module`, `trace+loaddll` native VCLibs paths, `trace+loadorder` |
 | Game/device logs | `GAMELOFTSA.Asphalt8AirborneGoldEdition_0pp20fcewvvtj`, `applicationdata`, `PasswordVault`, `ClientDeviceInformation` |
-| Mod log | `Asphalt8ModMenu`/`in-process start`, `[inproc] loaded`, `Attached pid=`, `ON inject 0x`, `OFF inject 0x`, `Credits value`, `SELFTEST`, `SELFTEST: PASS`, `RESTORE CHECK failed`, `Hotkey toggle -> shown/hidden`, `AllPatchesRestored` (or equivalent restore log) |
+| Mod log / loader | `[inproc] loaded`, `[inproc] LoadLibrary failed`, `[inproc] A8ModMenuStart called`; `Asphalt8ModMenu start (inproc=1 ...)`, `Attached pid=… base=0x… (in-process)`, `ON/OFF inject|direct …`, `Window shown (panel)`, `Window collapsed to pill`, `F5 reset: restored=ok`, `Exit: patches restored=ok`, `SELFTEST mod …`, `SELFTEST combo: …`, `SELFTEST: PASS`, `RESTORE CHECK failed` |
 | Thermal/stability | `[thermal]`, `[thermal-cap]`, `[bg-run]`, battery/process state via devlab |
 
 Mod log/ini location: `%APPDATA%\Asphalt8ModMenu\Asphalt8ModMenu.log` (primary,

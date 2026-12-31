@@ -1,0 +1,296 @@
+# wine-pogue managed components, made by uwptool.py components (game)
+class FacebookRuntimeComponent.FacebookWebView
+ default FacebookRuntimeComponent.IFacebookWebViewClass
+ impl Windows.Foundation.IStringable
+ static FacebookRuntimeComponent.IFacebookWebViewStatic
+ factory FacebookRuntimeComponent.IFacebookWebViewFactory
+class FacebookRuntimeComponent.FacebookHelper
+ default FacebookRuntimeComponent.IFacebookHelperClass
+ impl Windows.Foundation.IStringable
+ static FacebookRuntimeComponent.IFacebookHelperStatic
+ activatable
+class FacebookRuntimeComponent.MsnHelper
+ default FacebookRuntimeComponent.IMsnHelperClass
+ impl Windows.Foundation.IStringable
+ static FacebookRuntimeComponent.IMsnHelperStatic
+ activatable
+class VungleSDK.DiagnosticLogEvent
+ default VungleSDK.IDiagnosticLogEventClass
+ impl Windows.Foundation.IStringable
+ activatable
+class VungleSDK.AdConfig
+ default VungleSDK.IAdConfigClass
+ impl Windows.Foundation.IStringable
+ activatable
+class VungleSDK.AdEventArgs
+ default VungleSDK.IAdEventArgsClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IAdEventArgsFactory
+class VungleSDK.AdPlacementConfig
+ default VungleSDK.IAdPlacementConfigClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IAdPlacementConfigFactory
+class VungleSDK.AdPlayableEventArgs
+ default VungleSDK.IAdPlayableEventArgsClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IAdPlayableEventArgsFactory
+class VungleSDK.UI.VungleAdControl
+ default VungleSDK.UI.IVungleAdControlClass
+ impl Windows.Foundation.IStringable
+ activatable
+class VungleSDK.AdViewEventArgs
+ default VungleSDK.IAdViewEventArgsClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IAdViewEventArgsFactory
+class VungleSDK.ConfigEventArgs
+ default VungleSDK.IConfigEventArgsClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IConfigEventArgsFactory
+class VungleSDK.AdFactory
+ default VungleSDK.IAdFactoryClass
+ impl Windows.Foundation.IStringable
+ static VungleSDK.IAdFactoryStatic
+ activatable
+class VungleSDK.AdEndEventArgs
+ default VungleSDK.IAdEndEventArgsClass
+ impl Windows.Foundation.IStringable
+ factory VungleSDK.IAdEndEventArgsFactory
+class VungleSDK.VungleSDKConfig
+ default VungleSDK.IVungleSDKConfigClass
+ impl Windows.Foundation.IStringable
+ activatable
+iface FacebookRuntimeComponent.IFacebookWebViewClass a66cf8d7-660c-532e-7202-cd6d3fd05fdb
+ m CloseFacebookPage m v *b
+ m get_IsCancelFB g v *b
+ m get_IsLoadingFacebook g v *b
+ m GoToPage m v I:Windows.Foundation.Uri
+ m HideBrowser m v
+ m HideorRestoreFBContainer m v b
+iface FacebookRuntimeComponent.IFacebookWebViewStatic 7545e2c9-8ece-59d3-622c-3690a30c66c5
+ m SetGamePanel m v I:Windows.UI.Xaml.Controls.Panel *s *b
+iface FacebookRuntimeComponent.IFacebookWebViewFactory aee719b7-71ea-5638-7b19-261492e4f530
+ m CreateFacebookWebView m v I:FacebookRuntimeComponent.FacebookHelper *I:FacebookRuntimeComponent.FacebookWebView
+iface FacebookRuntimeComponent.IFacebookHelperClass bd86a2fc-2ffa-56c1-5a6d-3becdb700f7a
+ m BackButtonPressed m v
+ m CachePermissions m v b
+ m ComputeFacebookLoginUri m v b s *I:Windows.Foundation.Uri
+ m ExtendPermissions m v s
+ m GetAccessToken m v *s
+ m GetAppID m v *s
+ m GetCoverImage m v
+ m GetFriendData m v i4 i4 i4
+ m GetFriends m v u4
+ m GetMyInfo m v
+ m GetUid m v *s
+ m GetUsersData m v s i4
+ m GetUsersNames m v s
+ m HasPermission m v
+ m InitFacebookHelper m v s s u4 D:FacebookRuntimeComponent.RequestFinishedFunction
+ m IsLoggedIn m v *b
+ m Login m v
+ m Logout m v b
+ m NavigationFailed m v e
+ m NavigationStarting m v I:Windows.Foundation.Uri
+ m OpenGraphAction m v s s s s
+ m PostPhotoWoWall m v G:Windows.Foundation.Collections.IVector s
+ m PostToWall m v s
+ m PostToWallWithoutDialog m v s s s s s s s
+ m RequestAppDetails m v
+ m RequestPictureURL m v s
+ m RequestUserLikes m v s
+ m RetrieveUserID m v
+ m SendGameRequestToFriends m v s s
+ m UploadVideo m v s s s s s
+iface FacebookRuntimeComponent.IFacebookHelperStatic 05e201ee-9209-5357-4b3c-39b4ffe918ae
+ m GetPermissionStatus m v s *u4
+ m GetPictureData m v s *A
+ m GetWebView m v *I:FacebookRuntimeComponent.FacebookWebView
+ m SetAppID m v s
+ m SetPermissions m v s
+iface FacebookRuntimeComponent.IMsnHelperClass c4d076b2-b218-551b-5454-b774d16a3e97
+ m CheckAuthenticationAsync m v
+ m GetAccessToken m v *s
+ m GetFriends m v
+ m GetFriendsData m v i4 i4
+ m GetMyInfo m v
+ m GetUsersData m v s
+ m InitMsnHelper m v s D:FacebookRuntimeComponent.MsnRequestFinishedFunction
+ m IsMsnLoggedIn m v *b
+ m Login m v
+ m Logout m v
+ m RequestPicture m v
+ m RetrieveUserID m v D:FacebookRuntimeComponent.MsnRequestFinishedFunction
+iface FacebookRuntimeComponent.IMsnHelperStatic 2ecf95d6-dba4-5f35-6d10-922a97f5b9ea
+ m get_IsAuthenticated g v *b
+ m GetPictureData m v s *A
+ m IsInternet m v *b
+ m put_IsAuthenticated p v b
+iface VungleSDK.IDiagnosticLogEventClass 158866d1-3e67-504e-73a2-4a344362ceb1
+ m get_Exception g v *i4
+ m get_Level g v *e
+ m get_Message g v *s
+ m get_Type g v *S:12:16
+ m put_Exception p v i4
+ m put_Level p v e
+ m put_Message p v s
+ m put_Type p v S:12:16
+ m ToString m v *s
+iface VungleSDK.IAdConfigClass 60d60984-732a-504b-610c-1abd3f385067
+ m Clone m v *I:VungleSDK.AdConfig
+ m get_AdContainer g v *I:Windows.UI.Xaml.Controls.UserControl
+ m get_Extra g v *A
+ m get_Incentivized g v *b
+ m get_IncentivizedDialogBody g v *s
+ m get_IncentivizedDialogCloseButton g v *s
+ m get_IncentivizedDialogContinueButton g v *s
+ m get_IncentivizedDialogTitle g v *s
+ m get_Orientation g v *e
+ m get_Placement g v *s
+ m get_SoundEnabled g v *b
+ m get_UserId g v *s
+ m get_Volume g v *f8
+ m put_AdContainer p v I:Windows.UI.Xaml.Controls.UserControl
+ m put_IncentivizedDialogBody p v s
+ m put_IncentivizedDialogCloseButton p v s
+ m put_IncentivizedDialogContinueButton p v s
+ m put_IncentivizedDialogTitle p v s
+ m put_Orientation p v e
+ m put_Placement p v s
+ m put_SoundEnabled p v b
+ m put_UserId p v s
+ m put_Volume p v f8
+iface VungleSDK.IAdEventArgsClass 55068642-5c92-5226-7e4e-23859243c69b
+ m get_Id g v *s
+ m get_Placement g v *s
+ m put_Placement p v s
+iface VungleSDK.IAdEventArgsFactory d41a7381-6ef6-5ef8-76f2-2f499cdcbcaf
+ m CreateAdEventArgs m v s s *I:VungleSDK.AdEventArgs
+iface VungleSDK.IAdPlacementConfigClass 8f8dc861-d7fb-5822-50a4-ee7b7b80cebd
+ m get_IsAutoCached g v *b
+ m get_IsIncentivized g v *b
+ m get_ReferenceId g v *s
+iface VungleSDK.IAdPlacementConfigFactory ba595e13-2ce7-5a41-744c-357632d4c1d6
+ m CreateAdPlacementConfig m v s b b *I:VungleSDK.AdPlacementConfig
+iface VungleSDK.IAdPlayableEventArgsClass 600952a4-e8ba-5968-56a8-800561709d95
+ m get_AdPlayable g v *b
+ m get_Placement g v *s
+ m put_Placement p v s
+ m ToString m v *s
+iface VungleSDK.IAdPlayableEventArgsFactory d5b03e45-8c44-598b-451f-1a2d0c877acd
+ m CreateAdPlayableEventArgs m v b s *I:VungleSDK.AdPlayableEventArgs
+iface VungleSDK.UI.IVungleAdControlClass 552a7a75-1e5b-5b23-5f47-cadc164d75e4
+ m add_Diagnostic a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdEnd a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdPlayableChanged a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdStart a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnInitCompleted a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnVideoView a v G:Windows.Foundation.EventHandler *S:8:8
+ m get_AdConfig g v *I:VungleSDK.AdConfig
+ m get_ApiEndpoint g v *s
+ m get_AppID g v *s
+ m get_CleanStart g v *b
+ m get_IncentivizedDialogBody g v *s
+ m get_IncentivizedDialogCloseButton g v *s
+ m get_IncentivizedDialogContinueButton g v *s
+ m get_IncentivizedDialogTitle g v *s
+ m get_Placement g v *s
+ m get_Placements g v *s
+ m get_SoundEnabled g v *b
+ m get_UserId g v *s
+ m IsAdPlayable m v *b
+ m LoadAd m v
+ m PlayAdAsync m v *G:Windows.Foundation.IAsyncOperation
+ m put_AdConfig p v I:VungleSDK.AdConfig
+ m put_ApiEndpoint p v s
+ m put_AppID p v s
+ m put_CleanStart p v b
+ m put_IncentivizedDialogBody p v s
+ m put_IncentivizedDialogCloseButton p v s
+ m put_IncentivizedDialogContinueButton p v s
+ m put_IncentivizedDialogTitle p v s
+ m put_Placements p v s
+ m put_Placement p v s
+ m put_SoundEnabled p v b
+ m put_UserId p v s
+ m remove_Diagnostic r v S:8:8
+ m remove_OnAdEnd r v S:8:8
+ m remove_OnAdPlayableChanged r v S:8:8
+ m remove_OnAdStart r v S:8:8
+ m remove_OnInitCompleted r v S:8:8
+ m remove_OnVideoView r v S:8:8
+iface VungleSDK.IAdViewEventArgsClass 37f4e3c1-23b2-5195-5bff-d95ec8d35864
+ m get_Id g v *s
+ m get_IsCompletedView g v *b
+ m get_Placement g v *s
+ m get_VideoDuration g v *S:8:8
+ m get_WatchedDuration g v *S:8:8
+ m put_Placement p v s
+iface VungleSDK.IAdViewEventArgsFactory bf998e47-4539-52d2-5cea-985938ea3f19
+ m CreateAdViewEventArgs m v b S:8:8 S:8:8 s s *I:VungleSDK.AdViewEventArgs
+iface VungleSDK.IConfigEventArgsClass 13c44c37-5a18-59ee-5d5a-2df2da5206e6
+ m get_ErrorMessage g v *s
+ m get_Initialized g v *b
+ m get_Placements g v *A
+iface VungleSDK.IConfigEventArgsFactory f3dca267-2a79-5d09-631b-4f4e430278a9
+ m CreateConfigEventArgs m v b A *I:VungleSDK.ConfigEventArgs
+ m CreateConfigEventArgs m v s *I:VungleSDK.ConfigEventArgs
+iface VungleSDK.IAdFactoryClass 33c7d069-39e6-5659-69bb-0382657d1a75
+iface VungleSDK.IAdFactoryStatic 881fa4e3-15d1-54f2-6fcd-5eeebf79d308
+ m GetInstance m v s *I:VungleSDK.VungleAd
+ m GetInstance m v s A *I:VungleSDK.VungleAd
+ m GetInstance m v s I:VungleSDK.VungleSDKConfig *I:VungleSDK.VungleAd
+ m GetInstance m v s I:VungleSDK.VungleSDKConfig A *I:VungleSDK.VungleAd
+iface VungleSDK.IAdEndEventArgsClass 57443ab1-c841-58ce-5ee2-30f8bb8cc060
+ m get_CallToActionClicked g v *b
+ m get_Id g v *s
+ m get_IsCompletedView g v *b
+ m get_Placement g v *s
+ m get_VideoDuration g v *S:8:8
+ m get_WatchedDuration g v *S:8:8
+ m put_Placement p v s
+iface VungleSDK.IAdEndEventArgsFactory e72620db-f7c4-5807-4784-3c7ab9fe8dab
+ m CreateAdEndEventArgs m v s b s b S:8:8 *I:VungleSDK.AdEndEventArgs
+iface VungleSDK.IVungleSDKConfigClass bc2b1c15-db1d-5576-698b-896e00ae7ad6
+ m get_Age g v *i4
+ m get_ApiEndpoint g v *I:Windows.Foundation.Uri
+ m get_CleanStart g v *b
+ m get_Gender g v *e
+ m get_PluginName g v *s
+ m get_PluginVersion g v *s
+ m put_Age p v i4
+ m put_ApiEndpoint p v I:Windows.Foundation.Uri
+ m put_CleanStart p v b
+ m put_Gender p v e
+ m put_PluginName p v s
+ m put_PluginVersion p v s
+delegate FacebookRuntimeComponent.RequestFinishedFunction cc66efa9-ed02-5572-4963-d67feac8252c
+ m .ctor m v o p
+ m Invoke m v b s b
+delegate FacebookRuntimeComponent.MsnRequestFinishedFunction 1627f7a5-5d12-5872-524b-8005022bf947
+ m .ctor m v o p
+ m Invoke m v b s
+class VungleSDK.VungleAd
+ default VungleSDK.IVungleAdClass
+ impl Windows.Foundation.IStringable
+iface VungleSDK.IVungleAdClass 075ae55a-570e-55dc-6d2c-3afec4080034
+ m add_Diagnostic a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdEnd a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdPlayableChanged a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnAdStart a v G:Windows.Foundation.EventHandler *S:8:8
+ m add_OnInitCompleted a v G:Windows.Foundation.EventHandler *S:8:8
+ m CloseFlexViewAd m v s
+ m DumpContent m v *s
+ m GetConsentMessageVersion m v *s
+ m GetCurrentConsentStatus m v *G:Windows.Foundation.IReference
+ m GetPlacements m v *G:Windows.Foundation.Collections.IIterable
+ m IsAdPlayable m v s *b
+ m LoadAd m v s
+ m PlayAdAsync m v I:VungleSDK.AdConfig *G:Windows.Foundation.IAsyncOperation
+ m PlayAdAsync m v I:VungleSDK.AdConfig s *G:Windows.Foundation.IAsyncOperation
+ m remove_Diagnostic r v S:8:8
+ m remove_OnAdEnd r v S:8:8
+ m remove_OnAdPlayableChanged r v S:8:8
+ m remove_OnAdStart r v S:8:8
+ m remove_OnInitCompleted r v S:8:8
+ m SetFlexViewCloseTimeInSec m v s i4
+ m UpdateConsentStatus m v e s
