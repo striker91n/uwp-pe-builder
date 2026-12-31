@@ -349,9 +349,12 @@ jobs:
           echo "${EMUPC_IPA_SHA256}  base/EmuPC-2.1.4.ipa" | shasum -a 256 -c -
       - name: Collect changed/added DXMT outputs
         run: |
+          # Only the DXMT targets produced by build-dxmt.sh; the FULL=1 seed
+          # also fills src/app/Madeira/i386-windows with the whole Wine farm,
+          # which belongs to the Wine job's artifact (and is token-identical
+          # to the base farm in the normal path).
           python3 tools/uwp/collect-changed.py \
             --base-ipa base/EmuPC-2.1.4.ipa \
-            --build-dir src/app/Madeira/i386-windows \
             --build-dir dist/dxmt-i386 \
             --out-dir dist/pe-dxmt/i386-windows
       - name: Verify DXMT PE files
