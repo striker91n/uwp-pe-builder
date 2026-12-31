@@ -10,6 +10,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from verify_pe import PE, PEError  # noqa: E402
+from check_imports import imports as pe_imports  # noqa: E402
 
 REQUIRED_FILES = [
     "combase.dll", "kernelbase.dll", "shcore.dll", "msxml3.dll", "xaudio2_8.dll",
@@ -112,6 +113,12 @@ def main() -> int:
         if name == "uwpweb.dll":
             if len(exports) < 20 or not any(e.startswith("uwpweb_") for e in exports):
                 errors.append(f"uwpweb.dll: expected uwpweb_* stub exports, got {len(exports)}")
+        if name == "twinapi.appcore.dll":
+            try:
+                if ("user32.dll", "InjectTouchInput") in set(pe_imports(str(p))):
+                    errors.append("twinapi.appcore.dll: still imports user32!InjectTouchInput (pogue patch not applied)")
+            except Exception as exc:
+                errors.append(f"twinapi.appcore.dll: import table parse failed: {exc}")
     # log key evidence for CI (public-safe)
     for name in ("combase.dll", "kernelbase.dll", "shcore.dll"):
         p = d / name

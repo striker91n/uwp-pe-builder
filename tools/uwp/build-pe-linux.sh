@@ -325,7 +325,13 @@ copy_stripped_dll() {
             require_binary_string_absent "$tmp" "__wine_init_unix_call"
             ;;
         twinapi.appcore)
-            require_binary_string_absent "$tmp" "InjectTouchInput"
+            # The warning text still mentions "InjectTouchInput"; check the PE
+            # import table, not a raw string (patched calls go to the local
+            # uwp_inject_touch_input stub).
+            if ! python3 "$SCRIPT_DIR/check_imports.py" "$tmp" user32.dll InjectTouchInput absent; then
+                echo "ERROR: built twinapi.appcore still imports user32!InjectTouchInput" >&2
+                exit 1
+            fi
             ;;
         uwpweb)
             require_binary_string "$tmp" "web view not available"
