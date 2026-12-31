@@ -57,6 +57,13 @@ mkdir -p "$OUT_DIR"
 if [ -x "$STRIP" ]; then
     "$STRIP" --strip-debug "$OUT_DIR/Asphalt8ModMenu.dll"
 fi
+# Freeze PE timestamps (PE header + debug directory) to the device-tested
+# build's value so the CI artifact is byte-identical to the tested DLL.
+PE_TIMESTAMP="${PE_TIMESTAMP:-0x6b369784}"
+if [ -f "$ROOT/tools/uwp/normalize-pe-timestamp.py" ]; then
+    python3 "$ROOT/tools/uwp/normalize-pe-timestamp.py" \
+        "$OUT_DIR/Asphalt8ModMenu.dll" "$PE_TIMESTAMP"
+fi
 
 if command -v shasum >/dev/null 2>&1; then
     ( cd "$OUT_DIR" && shasum -a 256 Asphalt8ModMenu.dll > SHA256SUMS )
