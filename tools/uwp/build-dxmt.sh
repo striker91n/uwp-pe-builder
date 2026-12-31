@@ -150,6 +150,17 @@ if [ "${FULL:-0}" = 1 ]; then
     echo "== FULL=1: seeding EmuPC i386 build tree (Wine farm + DXMT; this is the slow first run)"
     # EmuPC's script expects llvm-mingw at toolchains/llvm-mingw-20260421-ucrt-macos-universal.
     bash "$EMUPC_DIR/build/wine-i386/build.sh"
+    # EmuPC's full build configured DXMT without ccache; recreate that build
+    # directory with the ccache cross file when requested (DXMT_RECONFIGURE=1).
+    if [ "$HAVE_CCACHE" = 1 ] && ! grep -q "ccache" "$DXMT_BUILD_DIR/build.ninja" 2>/dev/null; then
+        if [ "${DXMT_RECONFIGURE:-0}" = 1 ]; then
+            echo "== recreating DXMT build dir with ccache after FULL seed"
+            rm -rf "$DXMT_BUILD_DIR"
+            meson_setup_dxmt
+        else
+            echo "!! $DXMT_BUILD_DIR was configured without ccache; set DXMT_RECONFIGURE=1 to recreate it with ccache" >&2
+        fi
+    fi
 elif [ ! -f "$DXMT_BUILD_DIR/build.ninja" ]; then
     echo "== no meson build dir at $DXMT_BUILD_DIR; setting up from the existing wine/build-i386 tree"
     meson_setup_dxmt
@@ -167,8 +178,10 @@ fi
 # Re-run the overlay patch step in case FULL=1 re-ran EmuPC's apply (no-op if already applied).
 bash "$PATCH_DIR/apply.sh" "$DXMT_DIR" >/dev/null
 
-SDKROOT="${SDKROOT:-$(xcrun --sdk macosx --show-sdk-path)}" \
-    meson compile -C "$DXMT_BUILD_DIR" -j "$JOBS" \
+# Use ninja directly: meson compile's target-name matching rejected the
+# output path names ("target not found") on the runner's Meson version,
+# while ninja accepts the generated output paths directly.
+ninja -C "$DXMT_BUILD_DIR" -j "$JOBS" \
     src/dxgi/dxgi.dll src/d3d11/d3d11.dll
 
 mkdir -p "$OUT_DIR"
