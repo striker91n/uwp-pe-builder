@@ -33,12 +33,23 @@ on:
         required: false
         default: false
         type: boolean
+      use_existing_dxmt:
+        description: "Download pe-dxmt from dxmt_run_id instead of building DXMT"
+        required: false
+        default: false
+        type: boolean
+      dxmt_run_id:
+        description: "Run ID that holds a verified pe-dxmt artifact"
+        required: false
+        default: ""
+        type: string
   push:
     tags:
       - "uwp-v*"
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: uwp-pe-${{ github.ref }}
@@ -264,7 +275,7 @@ jobs:
 
   dxmt-i386:
     needs: preflight
-    if: ${{ github.event_name == 'push' || inputs.build_dxmt }}
+    if: ${{ (github.event_name == 'push' || inputs.build_dxmt) && !inputs.use_existing_dxmt }}
     runs-on: macos-26
     timeout-minutes: 180
     env:
@@ -380,9 +391,11 @@ jobs:
 
   finalize-ipa:
     needs: [preflight, wine-i386, dxmt-i386, modmenu]
-    # Require successful Wine and DXMT builds: the candidate must contain the
-    # patched i386 dxgi.dll + d3d11.dll (never finalize a farm without them).
-    if: ${{ always() && needs.preflight.result == 'success' && needs.wine-i386.result == 'success' && needs.dxmt-i386.result == 'success' && (github.event_name == 'push' || inputs.finalize_ipa) }}
+    # Require successful Wine and a verified DXMT artifact: the candidate must
+    # contain the patched i386 dxgi.dll + d3d11.dll (never finalize a farm
+    # without them). An existing artifact from a prior run may be reused when
+    # use_existing_dxmt + dxmt_run_id are supplied.
+    if: ${{ always() && needs.preflight.result == 'success' && needs.wine-i386.result == 'success' && (needs.dxmt-i386.result == 'success' || (inputs.use_existing_dxmt && inputs.dxmt_run_id != '')) && (github.event_name == 'push' || inputs.finalize_ipa) }}
     runs-on: macos-26
     timeout-minutes: 30
     steps:
@@ -391,11 +404,20 @@ jobs:
           name: pe-i386
           path: artifacts/pe-wine
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.use_existing_dxmt }}
         id: dxmt-artifact
         continue-on-error: true
         with:
           name: pe-dxmt
           path: artifacts/pe-dxmt
+      - uses: actions/download-artifact@v4
+        if: ${{ inputs.use_existing_dxmt }}
+        with:
+          name: pe-dxmt
+          path: artifacts/pe-dxmt
+          run-id: ${{ inputs.dxmt_run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
       - name: Merge verified PE artifacts
         run: |
           mkdir -p pe/i386-windows
