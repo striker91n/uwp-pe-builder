@@ -478,8 +478,10 @@ jobs:
             dist/manifest.json
           retention-days: 3
           if-no-files-found: error
-      - name: Upload candidate IPA (private repositories only)
-        if: ${{ github.event.repository.private }}
+      - name: Upload candidate IPA (public artifact; expires in 3 days)
+        # Built only from public upstream EmuPC 2.1.4 + public overlay/patches;
+        # contains no personal data, game files, VCLibs, logs, saves or device
+        # IDs. Privacy scan and codesign verification run before this step.
         uses: actions/upload-artifact@v4
         with:
           name: uwp-ipa
