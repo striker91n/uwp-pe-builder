@@ -1,0 +1,12 @@
+--- a/libs/faudio/src/FAudio_platform_win32.c
++++ b/libs/faudio/src/FAudio_platform_win32.c
+@@ -483,7 +483,8 @@
+ 	EnterCriticalSection(&faudio_cs);
+ 	if (!device_enumerator)
+ 	{
+-		init_hr = CoInitialize(NULL);
++		/* like Windows' XAudio2, do not make the calling thread a single-threaded apartment (Asphalt 8) */
++		init_hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+ 		hr = CoCreateInstance(
+ 			&CLSID_MMDeviceEnumerator,
+ 			NULL,

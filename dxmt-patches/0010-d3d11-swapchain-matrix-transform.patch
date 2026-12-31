@@ -1,0 +1,48 @@
+diff --git a/src/d3d11/d3d11_swapchain.cpp b/src/d3d11/d3d11_swapchain.cpp
+index 950e97f..8b4bdc1 100644
+--- a/src/d3d11/d3d11_swapchain.cpp
++++ b/src/d3d11/d3d11_swapchain.cpp
+@@ -1081,12 +1081,32 @@ public:
+ 
+   HRESULT STDMETHODCALLTYPE
+   SetMatrixTransform(const DXGI_MATRIX_3X2_F *matrix) override {
+-    return DXGI_ERROR_INVALID_CALL;
++    if (!matrix)
++      return E_INVALIDARG;
++    /* A composition (SwapChainPanel) swapchain's transform: Windows accepts
++     * only a scale and offset, no rotation or skew. EmuPC presents the
++     * buffer stretched over the window/layer already, so the transform is
++     * kept for GetMatrixTransform only (matching what the buffer shows). */
++    if (matrix->_12 != 0.0f || matrix->_21 != 0.0f || matrix->_11 <= 0.0f ||
++        matrix->_22 <= 0.0f)
++      return E_INVALIDARG;
++    matrix_ = *matrix;
++    has_matrix_ = true;
++    Logger::info(str::format("[swap-diag] SetMatrixTransform scale=",
++                             matrix->_11, "x", matrix->_22, " offset=",
++                             matrix->_31, ",", matrix->_32));
++    return S_OK;
+   };
+ 
+   HRESULT STDMETHODCALLTYPE
+   GetMatrixTransform(DXGI_MATRIX_3X2_F *matrix) override {
+-    return DXGI_ERROR_INVALID_CALL;
++    if (!matrix)
++      return E_INVALIDARG;
++    if (!has_matrix_)
++      *matrix = DXGI_MATRIX_3X2_F{1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
++    else
++      *matrix = matrix_;
++    return S_OK;
+   };
+ 
+   HRESULT STDMETHODCALLTYPE CheckColorSpaceSupport(
+@@ -1152,6 +1172,8 @@ private:
+   ULONG presentation_count_;
+   DXGI_SWAP_CHAIN_DESC1 desc_;
+   DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc_;
++  DXGI_MATRIX_3X2_F matrix_ = {1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f};
++  bool has_matrix_ = false;
+   D3D11_TEXTURE2D_DESC1 backbuffer_desc_;
+   IMTLD3D11DeviceContext* device_context_;
+   Com<D3D11ResourceCommon, false> backbuffer_;

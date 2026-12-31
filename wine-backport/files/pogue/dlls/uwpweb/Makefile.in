@@ -1,0 +1,6 @@
+MODULE    = uwpweb.dll
+IMPORTLIB = uwpweb
+IMPORTS   = uuid ole32 kernelbase
+
+SOURCES = \
+	engine.c

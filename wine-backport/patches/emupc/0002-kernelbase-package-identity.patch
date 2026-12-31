@@ -1,0 +1,448 @@
+--- a/dlls/kernelbase/version.c
++++ b/dlls/kernelbase/version.c
+@@ -1556,13 +1556,272 @@
+     return TRUE;
+ }
+ 
++/* Package identity of the current process, adapted from wine-pogue (LGPL-3.0-or-later).
++ * Based on wine-pogue by Geoff Woollams, https://github.com/geoffwoollams/wine-pogue
++ *
++ * Wine has no packaged-process deployment: the identity is taken from an AppxManifest.xml
++ * in the main executable's directory or one of its parent directories (an unpacked package). */
++typedef struct
++{
++    UINT32 reserved;
++    UINT32 flags;
++    WCHAR *path;
++    WCHAR *packageFullName;
++    WCHAR *packageFamilyName;
++    PACKAGE_ID packageId;
++}
++WINE_PACKAGE_INFO;
++
++struct package
++{
++    INIT_ONCE once;
++    BOOL valid;
++    WCHAR path[MAX_PATH];
++    WCHAR name[128];
++    WCHAR publisher[256];
++    WCHAR publisher_id[16];
++    WCHAR family[160];
++    WCHAR full[256];
++    WCHAR app_user_model_id[200];
++    UINT32 arch;
++    PACKAGE_VERSION version;
++};
++
++static struct package current_package = { INIT_ONCE_STATIC_INIT };
++
++static BOOL manifest_attr( const char *tag, const char *attr, WCHAR *out, UINT32 out_len )
++{
++    char pattern[64];
++    const char *p, *end;
++
++    snprintf( pattern, sizeof(pattern), " %s=\"", attr );
++    if (!(p = strstr( tag, pattern ))) return FALSE;
++    p += strlen( pattern );
++    if (!(end = strchr( p, '"' ))) return FALSE;
++    if ((UINT32)(end - p) >= out_len) return FALSE;
++    while (p < end) *out++ = (unsigned char)*p++;
++    *out = 0;
++    return TRUE;
++}
++
++static void sha256_block( UINT32 state[8], const BYTE *p )
++{
++    static const UINT32 k[64] =
++    {
++        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,
++        0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,
++        0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,
++        0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
++        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,
++        0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,
++        0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
++    };
++    UINT32 w[64], a, b, c, d, e, f, g, h, t1, t2;
++    int i;
++
++#define ROR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
++    for (i = 0; i < 16; i++) w[i] = (UINT32)p[i * 4] << 24 | p[i * 4 + 1] << 16 | p[i * 4 + 2] << 8 | p[i * 4 + 3];
++    for (i = 16; i < 64; i++)
++        w[i] = (ROR( w[i - 2], 17 ) ^ ROR( w[i - 2], 19 ) ^ (w[i - 2] >> 10)) + w[i - 7] +
++               (ROR( w[i - 15], 7 ) ^ ROR( w[i - 15], 18 ) ^ (w[i - 15] >> 3)) + w[i - 16];
++    a = state[0]; b = state[1]; c = state[2]; d = state[3]; e = state[4]; f = state[5]; g = state[6]; h = state[7];
++    for (i = 0; i < 64; i++)
++    {
++        t1 = h + (ROR( e, 6 ) ^ ROR( e, 11 ) ^ ROR( e, 25 )) + ((e & f) ^ (~e & g)) + k[i] + w[i];
++        t2 = (ROR( a, 2 ) ^ ROR( a, 13 ) ^ ROR( a, 22 )) + ((a & b) ^ (a & c) ^ (b & c));
++        h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
++    }
++#undef ROR
++    state[0] += a; state[1] += b; state[2] += c; state[3] += d; state[4] += e; state[5] += f; state[6] += g; state[7] += h;
++}
++
++/* The publisher id of a package family name: first 8 bytes of SHA-256 of the UTF-16 publisher
++ * string, as 13 characters of base32 (digits and letters except a, i, l, o, u). */
++static void compute_publisher_id( const WCHAR *publisher, WCHAR out[14] )
++{
++    static const char alphabet[] = "0123456789abcdefghjkmnpqrstvwxyz";
++    UINT32 state[8] = { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 };
++    BYTE block[64], *bytes;
++    UINT64 bits, value = 0;
++    SIZE_T len, i, n = 0;
++    WCHAR *text;
++
++    if (!(text = HeapAlloc( GetProcessHeap(), 0, (wcslen( publisher ) + 1) * sizeof(WCHAR) ))) { wcscpy( out, L"0000000000000" ); return; }
++    for (i = 0; publisher[i]; )
++    {
++        if (publisher[i] == '&' && !wcsncmp( publisher + i, L"&amp;", 5 )) { text[n++] = '&'; i += 5; }
++        else if (publisher[i] == '&' && !wcsncmp( publisher + i, L"&quot;", 6 )) { text[n++] = '"'; i += 6; }
++        else if (publisher[i] == '&' && !wcsncmp( publisher + i, L"&apos;", 6 )) { text[n++] = '\''; i += 6; }
++        else if (publisher[i] == '&' && !wcsncmp( publisher + i, L"&lt;", 4 )) { text[n++] = '<'; i += 4; }
++        else if (publisher[i] == '&' && !wcsncmp( publisher + i, L"&gt;", 4 )) { text[n++] = '>'; i += 4; }
++        else text[n++] = publisher[i++];
++    }
++    text[n] = 0;
++    bytes = (BYTE *)text;
++    len = n * sizeof(WCHAR);
++    bits = (UINT64)len * 8;
++    for (i = 0; i + 64 <= len; i += 64) sha256_block( state, bytes + i );
++    memset( block, 0, sizeof(block) );
++    memcpy( block, bytes + i, len - i );
++    block[len - i] = 0x80;
++    if (len - i >= 56)
++    {
++        sha256_block( state, block );
++        memset( block, 0, sizeof(block) );
++    }
++    for (i = 0; i < 8; i++) block[56 + i] = (BYTE)(bits >> (56 - i * 8));
++    sha256_block( state, block );
++    HeapFree( GetProcessHeap(), 0, text );
++
++    value = (UINT64)state[0] << 32 | state[1];
++    for (i = 0; i < 13; i++)
++        out[i] = alphabet[i < 12 ? (value >> (59 - i * 5)) & 31 : (value << 1) & 31];
++    out[13] = 0;
++}
++
++static void load_package( const WCHAR *exe, struct package *pkg )
++{
++    WCHAR manifest_path[MAX_PATH], arch_str[32], version_str[64], app_id[64] = L"App", *p;
++    char *data = NULL, *identity, *tag_end, *app;
++    LARGE_INTEGER size;
++    HANDLE file = INVALID_HANDLE_VALUE;
++    DWORD len;
++    UINT32 i;
++
++    if (wcslen( exe ) >= MAX_PATH) return;
++    wcscpy( manifest_path, exe );
++    for (i = 0; i < 8 && file == INVALID_HANDLE_VALUE && (p = wcsrchr( manifest_path, '\\' )); i++)
++    {
++        p[0] = 0;
++        if (wcslen( manifest_path ) + 18 >= MAX_PATH) break;
++        wcscpy( pkg->path, manifest_path );
++        wcscat( manifest_path, L"\\AppxManifest.xml" );
++        file = CreateFileW( manifest_path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
++        if ((p = wcsrchr( manifest_path, '\\' ))) p[0] = 0;
++        if (file == INVALID_HANDLE_VALUE) continue;
++        TRACE( "package manifest in %s.\n", debugstr_w(pkg->path) );
++    }
++    if (file == INVALID_HANDLE_VALUE) return;
++    if (!GetFileSizeEx( file, &size ) || size.QuadPart > 1024 * 1024 || !(data = HeapAlloc( GetProcessHeap(), 0, size.QuadPart + 1 )))
++    {
++        CloseHandle( file );
++        return;
++    }
++    if (!ReadFile( file, data, size.QuadPart, &len, NULL )) len = 0;
++    CloseHandle( file );
++    data[len] = 0;
++
++    if (!(identity = strstr( data, "<Identity " ))) goto done;
++    if (!(tag_end = strchr( identity, '>' ))) goto done;
++    *tag_end = 0;
++
++    if (!manifest_attr( identity, "Name", pkg->name, ARRAY_SIZE(pkg->name) )) goto done;
++    if (!manifest_attr( identity, "Publisher", pkg->publisher, ARRAY_SIZE(pkg->publisher) )) goto done;
++    if (!manifest_attr( identity, "Version", version_str, ARRAY_SIZE(version_str) )) goto done;
++    if (!manifest_attr( identity, "ProcessorArchitecture", arch_str, ARRAY_SIZE(arch_str) )) wcscpy( arch_str, L"neutral" );
++
++    {
++        WCHAR *q = version_str;
++        pkg->version.Major = wcstoul( q, &q, 10 );
++        if (*q == '.') pkg->version.Minor = wcstoul( q + 1, &q, 10 );
++        if (*q == '.') pkg->version.Build = wcstoul( q + 1, &q, 10 );
++        if (*q == '.') pkg->version.Revision = wcstoul( q + 1, &q, 10 );
++    }
++    pkg->arch = !wcsicmp( arch_str, L"x64" ) ? PROCESSOR_ARCHITECTURE_AMD64 :
++                !wcsicmp( arch_str, L"x86" ) ? PROCESSOR_ARCHITECTURE_INTEL :
++                !wcsicmp( arch_str, L"arm" ) ? PROCESSOR_ARCHITECTURE_ARM :
++                !wcsicmp( arch_str, L"arm64" ) ? PROCESSOR_ARCHITECTURE_ARM64 : PROCESSOR_ARCHITECTURE_NEUTRAL;
++
++    compute_publisher_id( pkg->publisher, pkg->publisher_id );
++    swprintf( pkg->family, ARRAY_SIZE(pkg->family), L"%s_%s", pkg->name, pkg->publisher_id );
++    swprintf( pkg->full, ARRAY_SIZE(pkg->full), L"%s_%s_%s__%s", pkg->name, version_str,
++              arch_str, pkg->publisher_id );
++
++    if ((app = strstr( tag_end + 1, "<Application " )) && (tag_end = strchr( app, '>' )))
++    {
++        *tag_end = 0;
++        manifest_attr( app, "Id", app_id, ARRAY_SIZE(app_id) );
++    }
++    swprintf( pkg->app_user_model_id, ARRAY_SIZE(pkg->app_user_model_id), L"%s!%s",
++              pkg->family, app_id );
++    pkg->valid = TRUE;
++    TRACE( "package %s, family %s, path %s\n", debugstr_w(pkg->full), debugstr_w(pkg->family),
++           debugstr_w(pkg->path) );
++done:
++    HeapFree( GetProcessHeap(), 0, data );
++}
++
++static BOOL CALLBACK init_current_package( INIT_ONCE *once, void *param, void **context )
++{
++    WCHAR exe[MAX_PATH];
++    DWORD len = GetModuleFileNameW( NULL, exe, MAX_PATH );
++
++    if (len && len < MAX_PATH) load_package( exe, &current_package );
++    return TRUE;
++}
++
++static BOOL get_current_package(void)
++{
++    InitOnceExecuteOnce( &current_package.once, init_current_package, NULL, NULL );
++    return current_package.valid;
++}
++
++static LONG return_package_string( const WCHAR *str, UINT32 *length, WCHAR *buffer )
++{
++    UINT32 needed = wcslen( str ) + 1;
++
++    if (!length) return ERROR_INVALID_PARAMETER;
++    if (*length < needed || !buffer)
++    {
++        *length = needed;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    memcpy( buffer, str, needed * sizeof(WCHAR) );
++    *length = needed;
++    return ERROR_SUCCESS;
++}
++
++static UINT32 pkg_id_size( const struct package *pkg )
++{
++    return sizeof(PACKAGE_ID) + (wcslen( pkg->name ) + wcslen( pkg->publisher ) +
++                                 wcslen( pkg->publisher_id ) + 3) * sizeof(WCHAR);
++}
++
++static void pkg_fill_id( const struct package *pkg, PACKAGE_ID *id )
++{
++    WCHAR *str = (WCHAR *)(id + 1);
++
++    memset( id, 0, sizeof(*id) );
++    id->processorArchitecture = pkg->arch;
++    id->version = pkg->version;
++    id->name = str;
++    wcscpy( str, pkg->name );
++    str += wcslen( str ) + 1;
++    id->publisher = str;
++    wcscpy( str, pkg->publisher );
++    str += wcslen( str ) + 1;
++    id->resourceId = str - 1;
++    id->publisherId = str;
++    wcscpy( str, pkg->publisher_id );
++}
++
++static UINT32 package_id_size(void) { return pkg_id_size( &current_package ); }
++static void fill_package_id( PACKAGE_ID *id ) { pkg_fill_id( &current_package, id ); }
++
++static UINT32 package_info_size( const struct package *pkg )
++{
++    return sizeof(WINE_PACKAGE_INFO) + pkg_id_size( pkg ) +
++           (wcslen( pkg->path ) + wcslen( pkg->full ) + wcslen( pkg->family ) + 3) * sizeof(WCHAR);
++}
++
+ /***********************************************************************
+  *         GetCurrentApplicationUserModelId   (kernelbase.@)
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentApplicationUserModelId( UINT32 *length, WCHAR *id )
+ {
+-    FIXME( "(%p %p): stub\n", length, id );
+-    return APPMODEL_ERROR_NO_APPLICATION;
++    TRACE( "(%p %p)\n", length, id );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_APPLICATION;
++    return return_package_string( current_package.app_user_model_id, length, id );
+ }
+ 
+ /***********************************************************************
+@@ -1570,28 +1829,40 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFamilyName( UINT32 *length, WCHAR *name )
+ {
+-    FIXME( "(%p %p): stub\n", length, name );
+-    return APPMODEL_ERROR_NO_PACKAGE;
++    TRACE( "(%p %p)\n", length, name );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++    return return_package_string( current_package.family, length, name );
+ }
+ 
+-
+ /***********************************************************************
+  *         GetCurrentPackageFullName   (kernelbase.@)
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFullName( UINT32 *length, WCHAR *name )
+ {
+-    FIXME( "(%p %p): stub\n", length, name );
+-    return APPMODEL_ERROR_NO_PACKAGE;
++    TRACE( "(%p %p)\n", length, name );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++    return return_package_string( current_package.full, length, name );
+ }
+ 
+-
+ /***********************************************************************
+  *         GetCurrentPackageId   (kernelbase.@)
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageId( UINT32 *len, BYTE *buffer )
+ {
+-    FIXME( "(%p %p): stub\n", len, buffer );
+-    return APPMODEL_ERROR_NO_PACKAGE;
++    UINT32 size;
++
++    TRACE( "(%p %p)\n", len, buffer );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++    if (!len) return ERROR_INVALID_PARAMETER;
++    size = package_id_size();
++    if (*len < size || !buffer)
++    {
++        *len = size;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    fill_package_id( (PACKAGE_ID *)buffer );
++    *len = size;
++    return ERROR_SUCCESS;
+ }
+ 
+ /***********************************************************************
+@@ -1599,8 +1870,40 @@
+  */
+ LONG WINAPI GetCurrentPackageInfo( const UINT32 flags, UINT32 *buffer_size, BYTE *buffer, UINT32 *count )
+ {
+-    FIXME( "(%#x %p %p %p): stub\n", flags, buffer_size, buffer, count );
+-    return APPMODEL_ERROR_NO_PACKAGE;
++    UINT32 size;
++
++    TRACE( "(%#x %p %p %p)\n", flags, buffer_size, buffer, count );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++    if (!buffer_size) return ERROR_INVALID_PARAMETER;
++    size = package_info_size( &current_package );
++    if (count) *count = 1;
++    if (*buffer_size < size || !buffer)
++    {
++        *buffer_size = size;
++        return ERROR_INSUFFICIENT_BUFFER;
++    }
++    {
++        WINE_PACKAGE_INFO *info = (WINE_PACKAGE_INFO *)buffer;
++        BYTE *data = buffer + sizeof(WINE_PACKAGE_INFO);
++        WCHAR *str;
++
++        memset( info, 0, sizeof(*info) );
++        info->flags = 0x10;
++        pkg_fill_id( &current_package, (PACKAGE_ID *)data );
++        info->packageId = *(PACKAGE_ID *)data;
++        data += pkg_id_size( &current_package );
++        str = (WCHAR *)data;
++        info->path = str;
++        wcscpy( str, current_package.path );
++        str += wcslen( str ) + 1;
++        info->packageFullName = str;
++        wcscpy( str, current_package.full );
++        str += wcslen( str ) + 1;
++        info->packageFamilyName = str;
++        wcscpy( str, current_package.family );
++    }
++    *buffer_size = size;
++    return ERROR_SUCCESS;
+ }
+ 
+ /***********************************************************************
+@@ -1608,17 +1911,22 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackagePath( UINT32 *length, WCHAR *path )
+ {
+-    FIXME( "(%p %p): stub\n", length, path );
+-    return APPMODEL_ERROR_NO_PACKAGE;
++    TRACE( "(%p %p)\n", length, path );
++    if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++    return return_package_string( current_package.path, length, path );
+ }
+ 
+-
+ /***********************************************************************
+  *         GetPackageFullName   (kernelbase.@)
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFullName( HANDLE process, UINT32 *length, WCHAR *name )
+ {
+-    FIXME( "(%p %p %p): stub\n", process, length, name );
++    TRACE( "(%p %p %p)\n", process, length, name );
++    if (!length) return ERROR_INVALID_PARAMETER;
++    if (!process || process == GetCurrentProcess()) {
++        if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++        return return_package_string( current_package.full, length, name );
++    }
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+ 
+@@ -1628,7 +1936,12 @@
+  */
+ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFamilyName( HANDLE process, UINT32 *length, WCHAR *name )
+ {
+-    FIXME( "(%p %p %p): stub\n", process, length, name );
++    TRACE( "(%p %p %p)\n", process, length, name );
++    if (!length) return ERROR_INVALID_PARAMETER;
++    if (!process || process == GetCurrentProcess()) {
++        if (!get_current_package()) return APPMODEL_ERROR_NO_PACKAGE;
++        return return_package_string( current_package.family, length, name );
++    }
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+ 
+@@ -1656,8 +1969,9 @@
+     if (!len || !name)
+         return ERROR_INVALID_PARAMETER;
+ 
+-    FIXME( "(%s %p %p): stub\n", debugstr_w(name), len, path );
+-
++    TRACE( "(%s %p %p)\n", debugstr_w(name), len, path );
++    if (get_current_package() && !wcsicmp( current_package.full, name ))
++        return return_package_string( current_package.path, len, path );
+     return APPMODEL_ERROR_NO_PACKAGE;
+ }
+ 
+--- a/include/appmodel.h
++++ b/include/appmodel.h
+@@ -22,6 +22,10 @@
+ extern "C" {
+ #endif
+ 
++#define APPLICATION_USER_MODEL_ID_MAX_LENGTH 130
++#define PACKAGE_FAMILY_NAME_MAX_LENGTH 64
++#define PACKAGE_FULL_NAME_MAX_LENGTH 127
++
+ typedef enum AppPolicyMediaFoundationCodecLoading
+ {
+     AppPolicyMediaFoundationCodecLoading_All       = 0,
+@@ -90,6 +94,12 @@
+ LONG WINAPI AppPolicyGetThreadInitializationType(HANDLE token, AppPolicyThreadInitializationType *policy);
+ LONG WINAPI AppPolicyGetWindowingModel(HANDLE processToken, AppPolicyWindowingModel *policy);
+ LONG WINAPI PackageIdFromFullName(const WCHAR *full_name, UINT32 flags, UINT32 *buffer_length, BYTE *buffer);
++LONG WINAPI GetCurrentApplicationUserModelId(UINT32 *length, WCHAR *id);
++LONG WINAPI GetCurrentPackageFamilyName(UINT32 *length, WCHAR *name);
++LONG WINAPI GetCurrentPackageFullName(UINT32 *length, WCHAR *name);
++LONG WINAPI GetCurrentPackageId(UINT32 *buffer_length, BYTE *buffer);
++LONG WINAPI GetCurrentPackageInfo(UINT32 flags, UINT32 *buffer_size, BYTE *buffer, UINT32 *count);
++LONG WINAPI GetCurrentPackagePath(UINT32 *length, WCHAR *path);
+ 
+ #if defined(__cplusplus)
+ }

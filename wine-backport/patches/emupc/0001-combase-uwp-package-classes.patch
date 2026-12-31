@@ -1,0 +1,342 @@
+--- a/dlls/combase/roapi.c
++++ b/dlls/combase/roapi.c
+@@ -17,6 +17,9 @@
+  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+  */
+ #define COBJMACROS
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ #include "objbase.h"
+ #include "initguid.h"
+ #include "roapi.h"
+@@ -24,6 +27,7 @@
+ #include "roerrorapi.h"
+ #include "winstring.h"
+ #include "errhandlingapi.h"
++#include "appmodel.h"
+ 
+ #include "combase_private.h"
+ 
+@@ -40,6 +44,246 @@
+     DWORD threading_model;
+ };
+ 
++/* Package classes and manifest registration, adapted from wine-pogue (LGPL-3.0-or-later).
++ * Based on wine-pogue by Geoff Woollams, https://github.com/geoffwoollams/wine-pogue */
++
++static const struct { const WCHAR *dll; const WCHAR *classes[8]; } package_wine_classes[] =
++{
++    { L"wintypes.dll", { L"Windows.Storage.Streams.DataReader" } },
++    { L"wpnapps.dll", { L"Windows.Security.Credentials.PasswordVault", L"Windows.Security.Credentials.PasswordCredential",
++                        L"Windows.Devices.Sensors.Accelerometer", L"Windows.Devices.Sensors.Gyrometer",
++                        L"Windows.Devices.Sensors.Inclinometer", L"Windows.Devices.Sensors.OrientationSensor",
++                        L"Windows.Devices.Sensors.SimpleOrientationSensor",
++                        L"Windows.UI.Notifications.ScheduledToastNotification" } },
++};
++
++static char *read_manifest(const WCHAR *dir)
++{
++    WCHAR path[MAX_PATH];
++    LARGE_INTEGER size;
++    HANDLE file;
++    DWORD read;
++    char *data;
++
++    if (swprintf(path, ARRAY_SIZE(path), L"%s\\AppxManifest.xml", dir) < 0) return NULL;
++    file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
++    if (file == INVALID_HANDLE_VALUE) return NULL;
++    if (!GetFileSizeEx(file, &size) || size.QuadPart > 4 << 20 || !(data = malloc(size.QuadPart + 1)))
++    {
++        CloseHandle(file);
++        return NULL;
++    }
++    if (!ReadFile(file, data, size.QuadPart, &read, NULL)) read = 0;
++    CloseHandle(file);
++    data[read] = 0;
++    return data;
++}
++
++static char *element_text(char *p, const char *tag, char **next)
++{
++    char open[64], close[64], *start, *end;
++
++    snprintf(open, sizeof(open), "<%s>", tag);
++    snprintf(close, sizeof(close), "</%s>", tag);
++    if (!(start = strstr(p, open)) || !(end = strstr(start, close))) return NULL;
++    *end = 0;
++    *next = end + strlen(close);
++    return start + strlen(open);
++}
++
++static char *next_attr(char **p, const char *attr)
++{
++    char pattern[64], *start, *end;
++
++    snprintf(pattern, sizeof(pattern), "%s=\"", attr);
++    if (!(start = strstr(*p, pattern))) return NULL;
++    start += strlen(pattern);
++    if (!(end = strchr(start, '"'))) return NULL;
++    *end = 0;
++    *p = end + 1;
++    return start;
++}
++
++static void upper(WCHAR *s)
++{
++    for (; *s; s++) if (*s >= 'a' && *s <= 'z') *s -= 'a' - 'A';
++}
++
++static void set_key_if_new(const WCHAR *key, const WCHAR *name, const WCHAR *value)
++{
++    DWORD disposition, size = 0;
++    HKEY hkey;
++
++    if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, key, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &hkey, &disposition)) return;
++    if (disposition == REG_CREATED_NEW_KEY || RegQueryValueExW(hkey, name, NULL, NULL, NULL, &size))
++    {
++        RegSetValueExW(hkey, name, 0, REG_SZ, (const BYTE *)value, (wcslen(value) + 1) * sizeof(WCHAR));
++        TRACE("%s %s = %s\n", debugstr_w(key), debugstr_w(name), debugstr_w(value));
++    }
++    RegCloseKey(hkey);
++}
++
++static void register_manifest(const WCHAR *package, char *manifest, const WCHAR *framework_dir)
++{
++    WCHAR key[512], value[MAX_PATH * 2], pathW[MAX_PATH], nameW[256];
++    char *p, *block, *next, *path, *attr, *cursor;
++
++    for (p = manifest; (block = element_text(p, "InProcessServer", &next)); p = next)
++    {
++        char *path_end;
++        if (!(path = element_text(block, "Path", &path_end))) continue;
++        MultiByteToWideChar(CP_UTF8, 0, path, -1, pathW, ARRAY_SIZE(pathW));
++        if (!wcsicmp(pathW, L"CLRHost.dll"))
++            wcscpy(value, L"C:\\windows\\system32\\wpnapps.dll");
++        else if (!wcsicmp(pathW, L"Microsoft.Xbox.dll"))
++            wcscpy(value, L"C:\\windows\\system32\\microsoft.xbox.dll");
++        else if (framework_dir) swprintf(value, ARRAY_SIZE(value), L"%s\\%s", framework_dir, pathW);
++        else wcscpy(value, pathW);
++        for (cursor = path_end; (attr = next_attr(&cursor, "ActivatableClassId"));)
++        {
++            MultiByteToWideChar(CP_UTF8, 0, attr, -1, nameW, ARRAY_SIZE(nameW));
++            swprintf(key, ARRAY_SIZE(key), L"Software\\Wine\\WindowsRuntime\\Packages\\%s\\ActivatableClassId\\%s",
++                     package, nameW);
++            set_key_if_new(key, L"DllPath", value);
++        }
++        for (cursor = block; (attr = next_attr(&cursor, "ActivatableClassId"));)
++        {
++            MultiByteToWideChar(CP_UTF8, 0, attr, -1, nameW, ARRAY_SIZE(nameW));
++            swprintf(key, ARRAY_SIZE(key), L"Software\\Wine\\WindowsRuntime\\Packages\\%s\\ActivatableClassId\\%s",
++                     package, nameW);
++            set_key_if_new(key, L"DllPath", value);
++        }
++    }
++    for (p = manifest; (p = strstr(p, "<ProxyStub ")); )
++    {
++        WCHAR clsid[64], iid[64];
++        char *end = strstr(p, "</ProxyStub>"), *path_end, *clsid_attr, *tag_end;
++
++        if (!end) break;
++        *end = 0;
++        next = end + 12;
++        tag_end = strchr(p, '>');
++        cursor = p;
++        if (!tag_end || !(clsid_attr = next_attr(&cursor, "ClassId")) || clsid_attr > tag_end ||
++            !(path = element_text(cursor, "Path", &path_end)))
++        {
++            p = next;
++            continue;
++        }
++        MultiByteToWideChar(CP_UTF8, 0, path, -1, pathW, ARRAY_SIZE(pathW));
++        swprintf(clsid, ARRAY_SIZE(clsid), L"{%S}", clsid_attr[0] == '{' ? clsid_attr + 1 : clsid_attr);
++        if (clsid[wcslen(clsid) - 2] == '}') clsid[wcslen(clsid) - 1] = 0;
++        upper(clsid);
++        swprintf(key, ARRAY_SIZE(key), L"Software\\Classes\\CLSID\\%s\\InprocServer32", clsid);
++        set_key_if_new(key, NULL, pathW);
++        set_key_if_new(key, L"ThreadingModel", L"Both");
++        for (cursor = path_end; (attr = next_attr(&cursor, "InterfaceId"));)
++        {
++            swprintf(iid, ARRAY_SIZE(iid), L"{%S}", attr[0] == '{' ? attr + 1 : attr);
++            if (iid[wcslen(iid) - 2] == '}') iid[wcslen(iid) - 1] = 0;
++            upper(iid);
++            swprintf(key, ARRAY_SIZE(key), L"Software\\Classes\\Interface\\%s\\ProxyStubClsid32", iid);
++            set_key_if_new(key, NULL, clsid);
++        }
++        p = next;
++    }
++}
++
++static BOOL WINAPI register_package(INIT_ONCE *once, void *param, void **context)
++{
++    WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1], root[MAX_PATH], frameworks[4096], key[256], *p, *dir, *next;
++    UINT32 len = ARRAY_SIZE(family), root_len = ARRAY_SIZE(root);
++    char *manifest;
++    DWORD i, j;
++
++    if (GetCurrentPackageFamilyName(&len, family) || GetCurrentPackagePath(&root_len, root)) return TRUE;
++    if ((p = wcschr(family, '_'))) *p = 0;
++    TRACE("registering the classes of %s.\n", debugstr_w(family));
++
++    if ((manifest = read_manifest(root)))
++    {
++        register_manifest(family, manifest, NULL);
++        free(manifest);
++    }
++    if (GetEnvironmentVariableW(L"WINE_UWP_PACKAGE_PATH", frameworks, ARRAY_SIZE(frameworks)) < ARRAY_SIZE(frameworks))
++    {
++        for (dir = frameworks; dir && *dir; dir = next)
++        {
++            if ((next = wcschr(dir, ';'))) *next++ = 0;
++            if (!(manifest = read_manifest(dir))) continue;
++            register_manifest(family, manifest, dir);
++            free(manifest);
++        }
++    }
++    for (i = 0; i < ARRAY_SIZE(package_wine_classes); i++)
++    {
++        WCHAR value[MAX_PATH];
++        swprintf(value, ARRAY_SIZE(value), L"C:\\windows\\system32\\%s", package_wine_classes[i].dll);
++        for (j = 0; j < ARRAY_SIZE(package_wine_classes[i].classes) && package_wine_classes[i].classes[j]; j++)
++        {
++            swprintf(key, ARRAY_SIZE(key), L"Software\\Microsoft\\WindowsRuntime\\ActivatableClassId\\%s",
++                     package_wine_classes[i].classes[j]);
++            set_key_if_new(key, L"DllPath", value);
++        }
++    }
++    return TRUE;
++}
++
++void register_current_package(void)
++{
++    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
++    InitOnceExecuteOnce(&once, register_package, NULL, NULL);
++}
++
++static WCHAR *get_package_library_for_classid(const WCHAR *classid)
++{
++    WCHAR family[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1], root[MAX_PATH], key[MAX_PATH + 160], dll[MAX_PATH], *p, *out;
++    UINT32 len = ARRAY_SIZE(family), root_len = ARRAY_SIZE(root);
++    DWORD size = sizeof(dll), type;
++    HKEY hkey;
++    LSTATUS ret;
++
++    if (GetCurrentPackageFamilyName(&len, family) || GetCurrentPackagePath(&root_len, root)) return NULL;
++    register_current_package();
++    if ((p = wcschr(family, '_'))) *p = 0;
++    if (wcslen(classid) > MAX_PATH) return NULL;
++    swprintf(key, ARRAY_SIZE(key), L"Software\\Wine\\WindowsRuntime\\Packages\\%s\\ActivatableClassId\\%s", family, classid);
++    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &hkey)) return NULL;
++    ret = RegQueryValueExW(hkey, L"DllPath", NULL, &type, (BYTE *)dll, &size);
++    RegCloseKey(hkey);
++    if (ret || type != REG_SZ) return NULL;
++    dll[ARRAY_SIZE(dll) - 1] = 0;
++
++    if (dll[0] && dll[1] == ':') return wcsdup(dll);
++    if (!(out = malloc((wcslen(root) + wcslen(dll) + 2) * sizeof(WCHAR)))) return NULL;
++    swprintf(out, wcslen(root) + wcslen(dll) + 2, L"%s\\%s", root, dll);
++    TRACE("%s from the package: %s.\n", debugstr_w(classid), debugstr_w(out));
++    return out;
++}
++
++static WCHAR *get_package_namespace_library(const WCHAR *classid)
++{
++    WCHAR root[MAX_PATH], path[MAX_PATH], *name, *dot;
++    UINT32 root_len = ARRAY_SIZE(root);
++
++    if (GetCurrentPackagePath(&root_len, root)) return NULL;
++    if (wcslen(root) + wcslen(classid) + 6 > MAX_PATH) return NULL;
++    if (!(name = wcsdup(classid))) return NULL;
++    while ((dot = wcsrchr(name, '.')))
++    {
++        *dot = 0;
++        swprintf(path, ARRAY_SIZE(path), L"%s\\%s.dll", root, name);
++        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES)
++        {
++            free(name);
++            TRACE("%s from the package's %s.\n", debugstr_w(classid), debugstr_w(path));
++            return wcsdup(path);
++        }
++    }
++    free(name);
++    return NULL;
++}
++
+ static HRESULT get_library_for_classid(const WCHAR *classid, WCHAR **out)
+ {
+     ACTCTX_SECTION_KEYED_DATA data;
+@@ -50,6 +294,16 @@
+ 
+     *out = NULL;
+ 
++    /* ApiInformation belongs to twinapi.appcore, which registers the contracts and members Wine claims */
++    if (!wcscmp(classid, L"Windows.Foundation.Metadata.ApiInformation"))
++    {
++        *out = wcsdup(L"twinapi.appcore.dll");
++        return *out ? S_OK : E_OUTOFMEMORY;
++    }
++
++    /* the running package's own classes come before global registrations */
++    if ((*out = get_package_library_for_classid(classid))) return S_OK;
++
+     /* search activation context first */
+     data.cbSize = sizeof(data);
+     if (FindActCtxSectionStringW(FIND_ACTCTX_SECTION_KEY_RETURN_HACTCTX, NULL,
+@@ -67,8 +321,9 @@
+         return REGDB_E_READREGDB;
+     if (RegOpenKeyExW(hkey_root, classid, 0, KEY_READ, &hkey_class))
+     {
+-        WARN("Class %s not found in registry\n", debugstr_w(classid));
+         RegCloseKey(hkey_root);
++        if ((*out = get_package_namespace_library(classid))) return S_OK;
++        WARN("Class %s not found in registry\n", debugstr_w(classid));
+         return REGDB_E_CLASSNOTREG;
+     }
+     RegCloseKey(hkey_root);
+@@ -438,6 +693,15 @@
+ }
+ 
+ /***********************************************************************
++ *      RoUnregisterForApartmentShutdown (combase.@)
++ */
++HRESULT WINAPI RoUnregisterForApartmentShutdown(APARTMENT_SHUTDOWN_REGISTRATION_COOKIE cookie)
++{
++    FIXME("(%p): stub\n", cookie);
++    return S_OK;
++}
++
++/***********************************************************************
+  *      RoGetApartmentIdentifier (combase.@)
+  */
+ HRESULT WINAPI RoGetApartmentIdentifier(UINT64 *identifier)
+--- a/dlls/combase/combase_private.h
++++ b/dlls/combase/combase_private.h
+@@ -96,6 +96,7 @@
+ };
+ 
+ extern HRESULT WINAPI InternalTlsAllocData(struct tlsdata **data);
++extern void register_current_package(void);
+ extern BOOL WINAPI InternalIsProcessInitialized(void);
+ 
+ static inline HRESULT com_get_tlsdata(struct tlsdata **data)
+--- a/dlls/combase/combase.c
++++ b/dlls/combase/combase.c
+@@ -2343,6 +2343,7 @@
+     HRESULT hr;
+ 
+     TRACE("%s, %p\n", debugstr_guid(riid), pclsid);
++    register_current_package();
+ 
+     if (!InternalIsProcessInitialized())
+     {
+--- a/dlls/combase/combase.spec
++++ b/dlls/combase/combase.spec
+@@ -318,7 +318,7 @@
+ @ stub RoTransformError
+ @ stub RoTransformErrorW
+ @ stdcall RoUninitialize()
+-@ stub RoUnregisterForApartmentShutdown
++@ stdcall RoUnregisterForApartmentShutdown(ptr)
+ @ stub SetCleanupFlag
+ @ stdcall SetErrorInfo(long ptr)
+ @ stdcall SetRestrictedErrorInfo(ptr)

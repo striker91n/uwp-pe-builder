@@ -1,0 +1,455 @@
+name: uwp-pe-builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      modules:
+        description: "Space-separated Wine module names for build-pe-linux.sh (empty = script default)"
+        required: false
+        default: ""
+        type: string
+      build_number:
+        description: "CFBundleVersion for the candidate IPA (digits, > 50)"
+        required: false
+        default: "1001"
+        type: string
+      build_wine:
+        description: "Build Wine i386 PE modules on ubuntu-24.04"
+        required: false
+        default: true
+        type: boolean
+      build_modmenu:
+        description: "Build Asphalt8ModMenu.dll on ubuntu-24.04"
+        required: false
+        default: true
+        type: boolean
+      build_dxmt:
+        description: "Build DXMT i386 dxgi.dll + d3d11.dll on macos-26"
+        required: false
+        default: false
+        type: boolean
+      finalize_ipa:
+        description: "Finalize and verify the candidate IPA on macos-26"
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - "uwp-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uwp-pe-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EMUPC_TAG: v2.1.4
+  EMUPC_COMMIT: 0b4dee928be21bcaa24271eb3e5b18f96c3a7b7c
+  WINE_POGUE_COMMIT: 258ee82ad718322ea7d3311b32f29fd2fd3f9360
+  EMUPC_IPA_URL: https://github.com/yabdelsa2862-lab/EmuPC/releases/download/v2.1.4/EmuPC-2.1.4.ipa
+  EMUPC_IPA_SHA256: d7e7ef35f19fee692415217677a9ba61a03cda10c2cf4e988155282944bca384
+  VERSION: "2.1.4"
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check upstream latest release equals pinned base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api repos/yabdelsa2862-lab/EmuPC/releases/latest --jq .tag_name)"
+          echo "pinned base: ${EMUPC_TAG}; upstream latest: ${latest}"
+          if [ "$latest" != "$EMUPC_TAG" ]; then
+            echo "::error::Upstream latest release is ${latest}, pinned is ${EMUPC_TAG}; update pins before building."
+            exit 1
+          fi
+
+  wine-i386:
+    needs: preflight
+    if: ${{ github.event_name == 'push' || inputs.build_wine }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 2G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bison flex make gcc g++ perl python3 pkg-config curl xz-utils zip unzip ca-certificates git ccache patch
+      - name: Cache llvm-mingw Linux
+        uses: actions/cache@v4
+        with:
+          path: src/toolchains/llvm-mingw-20260421-ucrt-ubuntu-22.04-x86_64
+          key: llvm-mingw-20260421-ubuntu-22.04-x86_64-v1
+      - name: Cache Wine i386 + wine-pogue build trees (exact overlay hash only)
+        uses: actions/cache@v4
+        with:
+          path: |
+            src/wine/build-i386
+            src/.uwp-work
+          key: wine-i386-wp258ee82-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Restore ccache (Linux Wine)
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+          restore-keys: |
+            ccache-linux-wine-ubuntu24.04-llvmingw20260421-
+      - name: Prepare pinned sources and overlay
+        run: bash tools/uwp/prepare-source.sh
+      - name: Configure ccache compiler wrappers
+        run: bash tools/uwp/setup-ccache.sh
+      - name: Reset ccache stats
+        run: |
+          ccache -z
+          ccache -s
+      - name: Build Wine i386 PE modules
+        env:
+          MODULES: ${{ inputs.modules }}
+        run: |
+          if [ ! -f src/tools/uwp/build-pe-linux.sh ]; then
+            echo "::error::tools/uwp/build-pe-linux.sh is not present yet"
+            exit 1
+          fi
+          cd src
+          if [ -n "${MODULES}" ]; then
+            bash tools/uwp/build-pe-linux.sh ${MODULES}
+          else
+            bash tools/uwp/build-pe-linux.sh
+          fi
+      - name: Show ccache stats
+        if: always()
+        run: ccache -s || true
+      - name: Save ccache (Linux Wine)
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-wine-ubuntu24.04-llvmingw20260421-${{ hashFiles('wine-backport/**', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Fetch pinned base IPA
+        run: |
+          mkdir -p base
+          curl -fL --retry 3 -o base/EmuPC-2.1.4.ipa "${EMUPC_IPA_URL}"
+          echo "${EMUPC_IPA_SHA256}  base/EmuPC-2.1.4.ipa" | sha256sum -c -
+      - name: Collect changed/added i386 outputs
+        run: |
+          python3 tools/uwp/collect-changed.py \
+            --base-ipa base/EmuPC-2.1.4.ipa \
+            --build-dir src/app/Madeira/i386-windows \
+            --build-dir dist/uwp-i386 \
+            --out-dir dist/pe/i386-windows
+      - name: Verify PE headers/imports/exports and write manifest
+        run: |
+          python3 tools/uwp/verify_pe.py \
+            --base-ipa base/EmuPC-2.1.4.ipa \
+            --pe-dir dist/pe/i386-windows \
+            --out dist/pe/manifest.json \
+            --base-tag "${EMUPC_TAG}" --base-commit "${EMUPC_COMMIT}"
+      - name: Stage finalizer inputs
+        run: |
+          cp tools/uwp/finalize-ipa.sh tools/uwp/verify_pe.py tools/uwp/privacy_scan.py dist/pe/
+          mkdir -p dist/pe/entitlements dist/pe/notices
+          cp src/app/Madeira/Madeira.entitlements dist/pe/entitlements/
+          cp src/app/MadeiraJITHelper/MadeiraJITHelper.entitlements dist/pe/entitlements/
+          cp src/app/MadeiraMemoryHost/MemoryHost.entitlements dist/pe/entitlements/
+          cp tools/uwp/wine-pogue-NOTICE.txt dist/pe/notices/
+          cp NOTICE dist/pe/notices/uwp-pe-builder-NOTICE.txt
+      - name: Privacy scan of build artifact
+        env:
+          PRIVACY_PATTERNS_JSON: ${{ secrets.PRIVACY_PATTERNS_JSON }}
+        run: |
+          python3 tools/uwp/privacy_scan.py dist/pe --generic-content --patterns-env PRIVACY_PATTERNS_JSON
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pe-i386
+          path: dist/pe
+          retention-days: 3
+          if-no-files-found: error
+
+  modmenu:
+    needs: preflight
+    if: ${{ github.event_name == 'push' || inputs.build_modmenu }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Host packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl xz-utils zip unzip git ccache
+      - name: Cache llvm-mingw Linux
+        uses: actions/cache@v4
+        with:
+          path: src/toolchains/llvm-mingw-20260421-ucrt-ubuntu-22.04-x86_64
+          key: llvm-mingw-20260421-ubuntu-22.04-x86_64-v1
+      - name: Restore ccache (Linux mod menu)
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-modmenu-ubuntu24.04-llvmingw20260421-${{ hashFiles('modmenu/**', 'tools/uwp/build-modmenu.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+          restore-keys: |
+            ccache-linux-modmenu-ubuntu24.04-llvmingw20260421-
+      - name: Prepare pinned sources and overlay
+        run: bash tools/uwp/prepare-source.sh
+      - name: Configure ccache compiler wrappers
+        run: bash tools/uwp/setup-ccache.sh
+      - name: Reset ccache stats
+        run: |
+          ccache -z
+          ccache -s
+      - name: Build mod menu DLL (if recipe present)
+        run: |
+          mkdir -p dist/modmenu
+          if [ ! -f tools/uwp/build-modmenu.sh ]; then
+            echo "mod menu build script not present yet; skipping"
+            exit 0
+          fi
+          OUT_DIR="$PWD/dist/modmenu" \
+          TOOLCHAIN="$PWD/src/toolchains/llvm-mingw-20260421-ucrt-ubuntu-22.04-x86_64/bin" \
+            bash tools/uwp/build-modmenu.sh
+          if [ -f dist/modmenu/Asphalt8ModMenu.dll ]; then
+            (cd dist/modmenu && sha256sum Asphalt8ModMenu.dll > Asphalt8ModMenu.dll.sha256)
+            echo "modmenu artifact ready"
+          else
+            echo "::error::build-modmenu.sh did not produce Asphalt8ModMenu.dll"
+            exit 1
+          fi
+      - name: Show ccache stats
+        if: always()
+        run: ccache -s || true
+      - name: Save ccache (Linux mod menu)
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-linux-modmenu-ubuntu24.04-llvmingw20260421-${{ hashFiles('modmenu/**', 'tools/uwp/build-modmenu.sh', 'tools/uwp/setup-ccache.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Privacy scan of mod menu artifact
+        if: ${{ hashFiles('dist/modmenu/Asphalt8ModMenu.dll') != '' }}
+        env:
+          PRIVACY_PATTERNS_JSON: ${{ secrets.PRIVACY_PATTERNS_JSON }}
+        run: |
+          python3 tools/uwp/privacy_scan.py dist/modmenu --generic-content --patterns-env PRIVACY_PATTERNS_JSON
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modmenu
+          path: dist/modmenu/Asphalt8ModMenu.dll*
+          retention-days: 3
+          if-no-files-found: ignore
+
+  dxmt-i386:
+    needs: preflight
+    if: ${{ github.event_name == 'push' || inputs.build_dxmt }}
+    runs-on: macos-26
+    timeout-minutes: 180
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
+      CCACHE_NOHASHDIR: "1"
+      CCACHE_BASEDIR: ${{ github.workspace }}
+      CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
+      CC: ccache clang
+      CXX: ccache clang++
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build dependencies
+        run: |
+          xcodebuild -version
+          brew install bison meson ninja pkg-config ccache patch
+          echo "$(brew --prefix bison)/bin" >> "$GITHUB_PATH"
+          echo "$(brew --prefix ccache)/bin" >> "$GITHUB_PATH"
+          ccache --version | head -n 1
+      - name: Cache llvm-mingw macOS
+        uses: actions/cache@v4
+        with:
+          path: src/toolchains/llvm-mingw-20260421-ucrt-macos-universal
+          key: llvm-mingw-20260421-macos-universal-v1
+      - name: Cache Wine/DXMT i386 macOS build trees
+        uses: actions/cache@v4
+        with:
+          path: |
+            src/wine/build-i386
+            src/dxmt/build-pe-i386
+          key: dxmt-i386-macos-${{ hashFiles('wine-backport/**', 'dxmt-patches/**', 'tools/uwp/build-dxmt.sh', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Restore ccache (macOS DXMT)
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-macos-dxmt-xcode266-llvmingw20260421-${{ hashFiles('dxmt-patches/**', 'wine-backport/**', 'tools/uwp/build-dxmt.sh', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
+          restore-keys: |
+            ccache-macos-dxmt-xcode266-llvmingw20260421-
+      - name: Prepare pinned sources and overlay
+        run: bash tools/uwp/prepare-source.sh
+      - name: Link ccache into PATH
+        run: |
+          for d in "$(brew --prefix ccache)/bin" "$(brew --prefix bison)/bin"; do
+            if [ -d "$d" ]; then echo "$d" >> "$GITHUB_PATH"; fi
+          done
+          command -v ccache || true
+      - name: Reset ccache stats
+        run: |
+          ccache -z
+          ccache -s
+      - name: Build DXMT i386 dxgi.dll + d3d11.dll
+        run: |
+          if [ ! -f tools/uwp/build-dxmt.sh ]; then
+            echo "::error::tools/uwp/build-dxmt.sh is not present yet"
+            exit 1
+          fi
+          if [ ! -f src/wine/build-i386/config.status ] || [ ! -f src/dxmt/build-pe-i386/build.ninja ]; then
+            export FULL=1
+          fi
+          EMUPC_DIR="$PWD/src" OUT_DIR="$PWD/dist/dxmt-i386" bash tools/uwp/build-dxmt.sh
+      - name: Show ccache stats
+        if: always()
+        run: ccache -s || true
+      - name: Save ccache (macOS DXMT)
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: .ccache
+          key: ccache-macos-dxmt-xcode266-llvmingw20260421-${{ hashFiles('dxmt-patches/**', 'wine-backport/**', 'tools/uwp/build-dxmt.sh', 'tools/uwp/build-pe-linux.sh', 'tools/uwp/prepare-source.sh') }}
+      - name: Fetch pinned base IPA
+        run: |
+          mkdir -p base
+          curl -fL --retry 3 -o base/EmuPC-2.1.4.ipa "${EMUPC_IPA_URL}"
+          echo "${EMUPC_IPA_SHA256}  base/EmuPC-2.1.4.ipa" | shasum -a 256 -c -
+      - name: Collect changed/added DXMT outputs
+        run: |
+          python3 tools/uwp/collect-changed.py \
+            --base-ipa base/EmuPC-2.1.4.ipa \
+            --build-dir src/app/Madeira/i386-windows \
+            --build-dir dist/dxmt-i386 \
+            --out-dir dist/pe-dxmt/i386-windows
+      - name: Verify DXMT PE files
+        run: |
+          python3 tools/uwp/verify_pe.py \
+            --base-ipa base/EmuPC-2.1.4.ipa \
+            --pe-dir dist/pe-dxmt/i386-windows \
+            --out dist/pe-dxmt/manifest.json \
+            --base-tag "${EMUPC_TAG}" --base-commit "${EMUPC_COMMIT}"
+      - name: Privacy scan of DXMT artifact
+        env:
+          PRIVACY_PATTERNS_JSON: ${{ secrets.PRIVACY_PATTERNS_JSON }}
+        run: |
+          python3 tools/uwp/privacy_scan.py dist/pe-dxmt --generic-content --patterns-env PRIVACY_PATTERNS_JSON
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pe-dxmt
+          path: dist/pe-dxmt
+          retention-days: 3
+          if-no-files-found: error
+
+  finalize-ipa:
+    needs: [preflight, wine-i386, dxmt-i386, modmenu]
+    if: ${{ always() && !failure() && !cancelled() && (github.event_name == 'push' || inputs.finalize_ipa) }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pe-i386
+          path: artifacts/pe-wine
+      - uses: actions/download-artifact@v4
+        id: dxmt-artifact
+        continue-on-error: true
+        with:
+          name: pe-dxmt
+          path: artifacts/pe-dxmt
+      - name: Merge verified PE artifacts
+        run: |
+          mkdir -p pe/i386-windows
+          cp artifacts/pe-wine/i386-windows/* pe/i386-windows/
+          if [ -d artifacts/pe-dxmt/i386-windows ]; then
+            for f in artifacts/pe-dxmt/i386-windows/*; do
+              [ -f "$f" ] || continue
+              b="$(basename "$f")"
+              if [ -f "pe/i386-windows/$b" ] && ! cmp -s "$f" "pe/i386-windows/$b"; then
+                echo "::error::conflicting PE file between artifacts: $b"
+                exit 1
+              fi
+              cp -f "$f" "pe/i386-windows/$b"
+            done
+          fi
+          cp artifacts/pe-wine/finalize-ipa.sh artifacts/pe-wine/verify_pe.py \
+             artifacts/pe-wine/privacy_scan.py pe/
+          cp -r artifacts/pe-wine/entitlements pe/entitlements
+          cp -r artifacts/pe-wine/notices pe/notices
+      - name: Fetch pinned base IPA
+        run: |
+          mkdir -p base
+          curl -fL --retry 3 -o base/EmuPC-2.1.4.ipa "${EMUPC_IPA_URL}"
+          echo "${EMUPC_IPA_SHA256}  base/EmuPC-2.1.4.ipa" | shasum -a 256 -c -
+      - name: Re-verify combined PE set and write final manifest
+        run: |
+          python3 pe/verify_pe.py \
+            --base-ipa base/EmuPC-2.1.4.ipa \
+            --pe-dir pe/i386-windows \
+            --out pe/manifest.json \
+            --base-tag "${EMUPC_TAG}" --base-commit "${EMUPC_COMMIT}"
+      - name: Finalize/re-sign/verify IPA
+        env:
+          EXPECTED_BASE_SHA256: ${{ env.EMUPC_IPA_SHA256 }}
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          BUILD_NUMBER="${{ inputs.build_number }}"
+          if [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER="1001"; fi
+          bash pe/finalize-ipa.sh base/EmuPC-2.1.4.ipa pe pe/entitlements \
+            "dist/EmuPC-2.1.4-uwp.${BUILD_NUMBER}.ipa" "${VERSION}" "${BUILD_NUMBER}"
+          cp pe/manifest.json dist/manifest.json
+      - name: Privacy scan of final IPA (names always; content patterns if configured)
+        env:
+          PRIVACY_PATTERNS_JSON: ${{ secrets.PRIVACY_PATTERNS_JSON }}
+        run: |
+          BUILD_NUMBER="${{ inputs.build_number }}"
+          if [ -z "$BUILD_NUMBER" ]; then BUILD_NUMBER="1001"; fi
+          python3 pe/privacy_scan.py "dist/EmuPC-2.1.4-uwp.${BUILD_NUMBER}.ipa" \
+            --patterns-env PRIVACY_PATTERNS_JSON
+      - name: Upload verification metadata (never the IPA on a public repo)
+        uses: actions/upload-artifact@v4
+        with:
+          name: ipa-verify
+          path: |
+            dist/*.sha256
+            dist/manifest.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Upload candidate IPA (private repositories only)
+        if: ${{ github.event.repository.private }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: uwp-ipa
+          path: dist/*.ipa
+          retention-days: 3
+          if-no-files-found: error

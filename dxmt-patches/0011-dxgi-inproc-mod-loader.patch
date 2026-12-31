@@ -1,0 +1,107 @@
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+index 98e8216..3bbe932 100644
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -80,6 +80,94 @@ void log_swapchain_desc(const char *tag, const char *how, HWND hwnd,
+       " usage=", (unsigned)desc->BufferUsage, " flags=", (unsigned)desc->Flags));
+ }
+ 
++bool has_parent_component(const std::wstring &path) {
++  size_t i = 0;
++  while (i < path.size()) {
++    while (i < path.size() && (path[i] == L'\\' || path[i] == L'/'))
++      ++i;
++    size_t start = i;
++    while (i < path.size() && path[i] != L'\\' && path[i] != L'/')
++      ++i;
++    if (i - start == 2 && path[start] == L'.' && path[start + 1] == L'.')
++      return true;
++  }
++  return false;
++}
++
++/* Loads the optional in-process game plugin named by MADEIRA_INPROC_DLL.
++ * Runs once from CreateDXGIFactory2 (never from DllMain, so the loader lock
++ * is not held): a module name or absolute path, with a relative name resolved
++ * against the main executable's directory. The module stays loaded for the
++ * life of the process and its exported A8ModMenuStart is called if present. */
++void maybe_load_inproc_plugin() {
++  static std::once_flag once;
++  std::call_once(once, []() {
++    const char *raw = std::getenv("MADEIRA_INPROC_DLL");
++    if (!raw || !*raw)
++      return;
++
++    int len =
++        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, raw, -1, nullptr, 0);
++    UINT codepage = CP_UTF8;
++    if (!len) {
++      codepage = CP_ACP;
++      len = MultiByteToWideChar(CP_ACP, 0, raw, -1, nullptr, 0);
++    }
++    if (len <= 0) {
++      Logger::err("[inproc] MADEIRA_INPROC_DLL is not a valid path");
++      return;
++    }
++    std::wstring name(static_cast<size_t>(len), L'\0');
++    MultiByteToWideChar(codepage, 0, raw, -1, name.data(), len);
++    name.resize(static_cast<size_t>(len - 1));
++
++    if (has_parent_component(name)) {
++      Logger::err(str::format("[inproc] rejected MADEIRA_INPROC_DLL (..): ", raw));
++      return;
++    }
++    bool absolute = (name.size() >= 2 && name[1] == L':') ||
++                    (!name.empty() && (name[0] == L'\\' || name[0] == L'/'));
++    std::wstring full;
++    if (absolute) {
++      full = name;
++    } else {
++      if (name.find(L':') != std::wstring::npos) {
++        Logger::err(str::format("[inproc] rejected MADEIRA_INPROC_DLL: ", raw));
++        return;
++      }
++      std::wstring exe(MAX_PATH * 4, L'\0');
++      DWORD n = GetModuleFileNameW(nullptr, exe.data(),
++                                   static_cast<DWORD>(exe.size()));
++      if (!n || n >= exe.size()) {
++        Logger::err("[inproc] GetModuleFileNameW failed");
++        return;
++      }
++      exe.resize(n);
++      size_t slash = exe.find_last_of(L"\\/");
++      std::wstring dir =
++          slash == std::wstring::npos ? std::wstring() : exe.substr(0, slash + 1);
++      full = dir + name;
++    }
++
++    HMODULE module = LoadLibraryW(full.c_str());
++    if (!module) {
++      Logger::err(str::format("[inproc] LoadLibrary failed for ", raw,
++                              " err=", (unsigned long)GetLastError()));
++      return;
++    }
++    Logger::info(str::format("[inproc] loaded ", raw, " module=", (void *)module));
++    using StartFn = void(WINAPI *)();
++    StartFn start =
++        reinterpret_cast<StartFn>(GetProcAddress(module, "A8ModMenuStart"));
++    if (start) {
++      start();
++      Logger::info(str::format("[inproc] A8ModMenuStart called for ", raw));
++    } else {
++      Logger::warn(str::format("[inproc] no A8ModMenuStart export in ", raw));
++    }
++  });
++}
++
+ } // namespace
+ 
+ class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {
+@@ -537,6 +625,7 @@ MTLDXGIHookFactory::CreateSwapChainForComposition(IUnknown *device,
+ 
+ extern "C" HRESULT __stdcall CreateDXGIFactory2(UINT Flags, REFIID riid,
+                                                 void **ppFactory) {
++  maybe_load_inproc_plugin();
+   try {
+     const bool patchable = mad_x64_graphics_entry_enabled();
+     MTLDXGIFactory* factory;

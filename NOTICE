@@ -1,0 +1,52 @@
+uwp-pe-builder — notices
+
+This repository contains build recipes, patches and workflow definitions for
+an unofficial modified build of EmuPC. It contains no game files, no saves, no
+Microsoft runtime files, no IPAs, no signing material and no personal data.
+
+EmuPC
+-----
+EmuPC is Copyright its authors and is licensed under the GNU General Public
+License, version 3 or (at your option) any later version, with the Madeira
+Converter Exception (see the upstream repository's LICENSE and
+LICENSE-EXCEPTION.md):
+  https://github.com/yabdelsa2862-lab/EmuPC
+Source baseline for this overlay: tag v2.1.4, commit
+0b4dee928be21bcaa24271eb3e5b18f96c3a7b7c.
+
+wine-pogue
+----------
+The wine-pogue patches, Windows Phone runtime and web-engine scripts are
+licensed under the GNU Lesser General Public License, version 3 or (at your
+option) any later version. The wine-pogue scripts, tests, docker files, lists
+and app settings are licensed under the GNU General Public License, version 3
+or (at your option) any later version.
+  https://github.com/geoffwoollams/wine-pogue
+
+Additional term (section 7(b) of the GNU General Public License version 3,
+which also applies to the GNU Lesser General Public License version 3 through
+its section 1): the following attribution must be preserved in every copy and
+every modified version of the work covered by those licences, and in any work
+based on it:
+
+    Based on wine-pogue by Geoff Woollams, https://github.com/geoffwoollams/wine-pogue
+
+It must be kept
+  - in source form: in this NOTICE file (and tools/uwp/wine-pogue-NOTICE.txt);
+  - in object code (built binaries, archives, packages, runners): in the
+    documentation or licence files that are distributed with it;
+  - in a program with an interactive user interface that displays Appropriate
+    Legal Notices (an About box, say): among those notices.
+
+Modified versions must be marked as changed, and must not misrepresent that
+they are the original work (section 7(c) of the GNU General Public License
+version 3).
+
+Wine
+----
+Wine is licensed under the GNU Lesser General Public License, version 2.1 or
+later. Patches in this overlay that are based on wine-pogue are
+LGPL-3.0-or-later; the combined patched Wine work is distributed under
+LGPL-3.0-or-later (permitted by Wine's "or later" clause).
+
+Full licence texts are in licenses/GPL-3.0.txt and licenses/LGPL-3.0.txt.

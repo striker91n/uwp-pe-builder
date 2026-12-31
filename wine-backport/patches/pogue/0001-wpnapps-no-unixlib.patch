@@ -1,0 +1,524 @@
+--- a/dlls/wpnapps/Makefile.in
++++ b/dlls/wpnapps/Makefile.in
+@@ -1,7 +1,5 @@
+ MODULE    = wpnapps.dll
+-UNIXLIB   = wpnapps.so
+ IMPORTS   = combase ucrtbase user32 advapi32
+-UNIX_CFLAGS = $(DBUS_CFLAGS)
+ 
+ SOURCES = \
+ 	badge.c \
+@@ -11,7 +9,6 @@
+ 	facebookruntime.idl \
+ 	imu.c \
+ 	main.c \
+-	notify_unix.c \
+ 	scheduled_toast.c \
+ 	sensors.c \
+ 	sensors_more.c \
+--- a/dlls/wpnapps/toast.c
++++ b/dlls/wpnapps/toast.c
+@@ -260,500 +260,17 @@
+     WindowsDeleteString( text );
+ }
+ 
+-/* ---- toasts on the Linux desktop: freedesktop notifications through the Unix side ---- */
+-
+-#include "winuser.h"
+-#include "roapi.h"
+-#include "wine/unixlib.h"
+-#include "unixlib.h"
+-
+-static const GUID IID_IXmlNodeSelector_local = {0x63dbba8b,0xd0db,0x4fe1,{0xb7,0x45,0xf9,0x43,0x3a,0xfd,0xc2,0x5b}};
+-static const GUID IID_IXmlElement_local = {0x2dfb8a1f,0x6b10,0x4ef8,{0x9f,0x83,0xef,0xcc,0xe8,0xfa,0xec,0x37}};
+-static const GUID IID_IToastActivatedEventArgs_local = {0xe3bf92f3,0xc197,0x436f,{0x82,0x65,0x06,0x25,0x82,0x4f,0x8d,0xac}};
+-static const GUID IID_IToastDismissedEventArgs_local = {0x3f89d935,0xd9cb,0x4538,{0xa0,0xf0,0xff,0xe7,0x65,0x99,0x38,0xf8}};
+-static const GUID IID_IPackageStatics_local = {0x4e534bdf,0x2960,0x4878,{0x97,0xa4,0x96,0x24,0xde,0xb7,0x2f,0x2d}};
+-static const GUID IID_IPackage2_local = {0xa6612fb6,0x7688,0x4ace,{0x95,0xfb,0x35,0x95,0x38,0xe7,0xaa,0x01}};
+-
+-extern char * CDECL wine_get_unix_file_name( const WCHAR *dos );
+-
+-typedef HRESULT (WINAPI *get_str_fn)( void *, HSTRING * );
+-typedef HRESULT (WINAPI *get_obj_fn)( void *, void ** );
+-typedef HRESULT (WINAPI *str_obj_fn)( void *, HSTRING, void ** );
+-typedef HRESULT (WINAPI *get_u32_fn)( void *, UINT32 * );
+-typedef HRESULT (WINAPI *idx_obj_fn)( void *, UINT32, void ** );
+-typedef HRESULT (WINAPI *str_str_fn)( void *, HSTRING, HSTRING * );
+-
+-static INIT_ONCE unix_once = INIT_ONCE_STATIC_INIT;
+-static BOOL unix_ready;
+-
+-static BOOL CALLBACK init_unix( INIT_ONCE *once, void *param, void **context )
+-{
+-    unix_ready = !__wine_init_unix_call();
+-    return TRUE;
+-}
+-
+-/* shown toasts by notification id, referenced until closed */
+-static struct { UINT32 id; struct toast *toast; HSTRING launch; } shown[32];
+-static CRITICAL_SECTION shown_cs;
+-static CRITICAL_SECTION_DEBUG shown_cs_debug =
+-{
+-    0, 0, &shown_cs,
+-    { &shown_cs_debug.ProcessLocksList, &shown_cs_debug.ProcessLocksList },
+-      0, 0, { (DWORD_PTR)(__FILE__ ": shown_cs") }
+-};
+-static CRITICAL_SECTION shown_cs = { &shown_cs_debug, -1, 0, 0, 0, 0 };
+-
+-static void utf8( const WCHAR *str, UINT32 len, char *out, int size )
+-{
+-    int n = WideCharToMultiByte( CP_UTF8, 0, str, len, out, size - 1, NULL, NULL );
+-    out[max( n, 0 )] = 0;
+-}
+-
+-static HSTRING attribute( IInspectable *element, const WCHAR *name )
+-{
+-    HSTRING_HEADER header;
+-    HSTRING str, value = NULL;
+-    void *e;
+-
+-    if (!element || FAILED(IInspectable_QueryInterface( element, &IID_IXmlElement_local, &e ))) return NULL;
+-    WindowsCreateStringReference( name, wcslen( name ), &header, &str );
+-    ((str_str_fn)(*(void ***)e)[7])( e, str, &value );   /* GetAttribute */
+-    IUnknown_Release( (IUnknown *)e );
+-    return value;
+-}
+-
+-/* the nodes an XPath selects, as a node list (or NULL) */
+-static void *select_nodes( IInspectable *doc, const WCHAR *xpath )
+-{
+-    HSTRING_HEADER header;
+-    HSTRING str;
+-    void *selector, *list = NULL;
+-
+-    if (FAILED(IInspectable_QueryInterface( doc, &IID_IXmlNodeSelector_local, &selector ))) return NULL;
+-    WindowsCreateStringReference( xpath, wcslen( xpath ), &header, &str );
+-    ((str_obj_fn)(*(void ***)selector)[7])( selector, str, &list );   /* SelectNodes */
+-    IUnknown_Release( (IUnknown *)selector );
+-    return list;
+-}
+-
+-/* an image src as a Unix path: ms-appx:/// is in the package, file:/// and plain paths are files */
+-static void image_path( HSTRING src, char *out, int size )
+-{
+-    const WCHAR *s = WindowsGetStringRawBuffer( src, NULL );
+-    WCHAR path[MAX_PATH], *p;
+-    char *unix_path;
+-
+-    out[0] = 0;
+-    if (!s || !*s) return;
+-    if (!wcsnicmp( s, L"ms-appx:///", 11 ))
+-    {
+-        GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) );
+-        if ((p = wcsrchr( path, '\\' ))) p[1] = 0;
+-        if (wcslen( path ) + wcslen( s + 11 ) >= ARRAY_SIZE(path)) return;
+-        lstrcatW( path, s + 11 );
+-    }
+-    else if (!wcsnicmp( s, L"file:///", 8 )) lstrcpynW( path, s + 8, ARRAY_SIZE(path) );
+-    else if (wcsstr( s, L"://" )) return;   /* web images: not fetched */
+-    else lstrcpynW( path, s, ARRAY_SIZE(path) );
+-    for (p = path; *p; p++) if (*p == '/') *p = '\\';
+-    if (GetFileAttributesW( path ) == INVALID_FILE_ATTRIBUTES) return;
+-    if ((unix_path = wine_get_unix_file_name( path )))
+-    {
+-        lstrcpynA( out, unix_path, size );
+-        HeapFree( GetProcessHeap(), 0, unix_path );
+-    }
+-}
+-
+-/* the package's small logo, for the notification's icon */
+-static void package_logo( char *out, int size )
+-{
+-    static const WCHAR *const patterns[] = { L"Assets\\Square44x44Logo*.png", L"Assets\\*StoreLogo*.png", L"*StoreLogo*.png" };
+-    WCHAR dir[MAX_PATH], path[MAX_PATH], *p;
+-    WIN32_FIND_DATAW data;
+-    HANDLE find;
+-    char *unix_path;
+-    UINT32 i;
+-
+-    out[0] = 0;
+-    GetModuleFileNameW( NULL, dir, ARRAY_SIZE(dir) );
+-    if ((p = wcsrchr( dir, '\\' ))) p[1] = 0;
+-    for (i = 0; i < ARRAY_SIZE(patterns); i++)
+-    {
+-        swprintf( path, ARRAY_SIZE(path), L"%s%s", dir, patterns[i] );
+-        if ((find = FindFirstFileW( path, &data )) == INVALID_HANDLE_VALUE) continue;
+-        FindClose( find );
+-        if ((p = wcsrchr( path, '\\' ))) p[1] = 0;
+-        lstrcatW( path, data.cFileName );
+-        if ((unix_path = wine_get_unix_file_name( path )))
+-        {
+-            lstrcpynA( out, unix_path, size );
+-            HeapFree( GetProcessHeap(), 0, unix_path );
+-            return;
+-        }
+-    }
+-}
+-
+-static void app_name( char *out, int size )
+-{
+-    HSTRING_HEADER header;
+-    HSTRING name, display = NULL;
+-    void *statics, *package, *package2;
+-    WCHAR exe[MAX_PATH], *p;
+-
+-    WindowsCreateStringReference( L"Windows.ApplicationModel.Package", 32, &header, &name );
+-    if (SUCCEEDED(RoGetActivationFactory( name, &IID_IPackageStatics_local, &statics )))
+-    {
+-        if (SUCCEEDED(((get_obj_fn)(*(void ***)statics)[6])( statics, &package )) && package)
+-        {
+-            if (SUCCEEDED(IUnknown_QueryInterface( (IUnknown *)package, &IID_IPackage2_local, &package2 )))
+-            {
+-                ((get_str_fn)(*(void ***)package2)[6])( package2, &display );
+-                IUnknown_Release( (IUnknown *)package2 );
+-            }
+-            IUnknown_Release( (IUnknown *)package );
+-        }
+-        IUnknown_Release( (IUnknown *)statics );
+-    }
+-    if (WindowsGetStringLen( display ) && !WindowsIsStringEmpty( display ) &&
+-        wcsncmp( WindowsGetStringRawBuffer( display, NULL ), L"ms-resource:", 12 ))
+-    {
+-        UINT32 len;
+-        const WCHAR *s = WindowsGetStringRawBuffer( display, &len );
+-        utf8( s, len, out, size );
+-        WindowsDeleteString( display );
+-        return;
+-    }
+-    WindowsDeleteString( display );
+-    GetModuleFileNameW( NULL, exe, ARRAY_SIZE(exe) );
+-    p = wcsrchr( exe, '\\' ) ? wcsrchr( exe, '\\' ) + 1 : exe;
+-    if (wcsrchr( p, '.' )) *wcsrchr( p, '.' ) = 0;
+-    utf8( p, -1, out, size );
+-}
+-
+-/* ---- events from the desktop: a click raises Activated, closing raises Dismissed ---- */
+-
+-struct event_args { const void *const *vtbl; LONG ref; HSTRING arguments; INT32 reason; const GUID *iid; const WCHAR *name; };
+-
+-static HRESULT WINAPI args_QueryInterface( void *iface, REFIID iid, void **out )
+-{
+-    struct event_args *args = iface;
+-    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IInspectable ) || IsEqualGUID( iid, &IID_IAgileObject ) ||
+-        IsEqualGUID( iid, args->iid ))
+-    {
+-        *out = iface;
+-        InterlockedIncrement( &args->ref );
+-        return S_OK;
+-    }
+-    *out = NULL;
+-    return E_NOINTERFACE;
+-}
+-static ULONG WINAPI args_AddRef( void *iface ) { return InterlockedIncrement( &((struct event_args *)iface)->ref ); }
+-static ULONG WINAPI args_Release( void *iface )
+-{
+-    struct event_args *args = iface;
+-    ULONG ref = InterlockedDecrement( &args->ref );
+-    if (!ref)
+-    {
+-        WindowsDeleteString( args->arguments );
+-        free( args );
+-    }
+-    return ref;
+-}
+-static HRESULT WINAPI args_GetRuntimeClassName( void *iface, HSTRING *name )
+-{
+-    const WCHAR *n = ((struct event_args *)iface)->name;
+-    return WindowsCreateString( n, wcslen( n ), name );
+-}
+-static HRESULT WINAPI args_get_Arguments( void *iface, HSTRING *value ) { return WindowsDuplicateString( ((struct event_args *)iface)->arguments, value ); }
+-static HRESULT WINAPI args_get_Reason( void *iface, INT32 *value ) { *value = ((struct event_args *)iface)->reason; return S_OK; }
+-
+-/* implements Windows.UI.Notifications.IToastActivatedEventArgs */
+-static const void *const activated_args_vtbl[] =
+-{
+-    args_QueryInterface, args_AddRef, args_Release, toast_GetIids, args_GetRuntimeClassName, toast_GetTrustLevel,
+-    args_get_Arguments,
+-};
+-
+-/* implements Windows.UI.Notifications.IToastDismissedEventArgs */
+-static const void *const dismissed_args_vtbl[] =
+-{
+-    args_QueryInterface, args_AddRef, args_Release, toast_GetIids, args_GetRuntimeClassName, toast_GetTrustLevel,
+-    args_get_Reason,
+-};
+-
+-typedef HRESULT (WINAPI *invoke_fn)( IUnknown *handler, void *sender, void *args );
+-
+-static void raise_toast_event( struct toast *toast, int ev, struct event_args *args )
+-{
+-    IUnknown *list[ARRAY_SIZE(toast->handlers[0])];
+-    UINT32 i, n = 0;
+-
+-    EnterCriticalSection( &shown_cs );
+-    for (i = 0; i < ARRAY_SIZE(toast->handlers[ev]); i++)
+-        if ((list[n] = toast->handlers[ev][i].handler))
+-        {
+-            IUnknown_AddRef( list[n] );
+-            n++;
+-        }
+-    LeaveCriticalSection( &shown_cs );
+-    for (i = 0; i < n; i++)
+-    {
+-        ((invoke_fn)(*(void ***)list[i])[3])( list[i], &toast->slots[TOAST_MAIN], args );
+-        IUnknown_Release( list[i] );
+-    }
+-}
+-
+-static BOOL CALLBACK find_app_window( HWND hwnd, LPARAM param )
+-{
+-    DWORD pid;
+-    GetWindowThreadProcessId( hwnd, &pid );
+-    if (pid != GetCurrentProcessId() || !IsWindowVisible( hwnd ) || GetWindow( hwnd, GW_OWNER )) return TRUE;
+-    *(HWND *)param = hwnd;
+-    return FALSE;
+-}
+-
+-static DWORD WINAPI listen_thread( void *param )
+-{
+-    struct notify_wait_params params;
+-
+-    for (;;)
+-    {
+-        struct toast *toast = NULL;
+-        HSTRING launch = NULL;
+-        UINT32 i;
+-
+-        memset( &params, 0, sizeof(params) );
+-        params.timeout_ms = 60000;
+-        if (WINE_UNIX_CALL( unix_notify_wait, &params )) return 0;
+-        if (params.kind == NOTIFY_EVENT_NONE) continue;
+-        EnterCriticalSection( &shown_cs );
+-        for (i = 0; i < ARRAY_SIZE(shown); i++)
+-        {
+-            if (!shown[i].toast || shown[i].id != params.id) continue;
+-            toast = shown[i].toast;
+-            launch = shown[i].launch;
+-            if (params.kind == NOTIFY_EVENT_CLOSED)
+-            {
+-                shown[i].toast = NULL;
+-                shown[i].launch = NULL;
+-            }
+-            else
+-            {
+-                toast_AddRef( &toast->slots[TOAST_MAIN] );
+-                WindowsDuplicateString( launch, &launch );
+-            }
+-            break;
+-        }
+-        LeaveCriticalSection( &shown_cs );
+-        if (!toast) continue;
+-
+-        if (params.kind == NOTIFY_EVENT_ACTIVATED)
+-        {
+-            struct event_args *args = calloc( 1, sizeof(*args) );
+-            HWND hwnd = NULL;
+-
+-            TRACE( "toast %p clicked (%s).\n", toast, params.action );
+-            if (args)
+-            {
+-                args->vtbl = activated_args_vtbl;
+-                args->ref = 1;
+-                args->iid = &IID_IToastActivatedEventArgs_local;
+-                args->name = L"Windows.UI.Notifications.ToastActivatedEventArgs";
+-                WindowsDuplicateString( launch, &args->arguments );
+-                raise_toast_event( toast, EV_ACTIVATED, args );
+-                args_Release( args );
+-            }
+-            /* the app comes to the front, as a click on a toast does on Windows */
+-            EnumWindows( find_app_window, (LPARAM)&hwnd );
+-            if (hwnd)
+-            {
+-                if (IsIconic( hwnd )) ShowWindow( hwnd, SW_RESTORE );
+-                SetForegroundWindow( hwnd );
+-            }
+-        }
+-        else
+-        {
+-            struct event_args *args = calloc( 1, sizeof(*args) );
+-
+-            TRACE( "toast %p closed, reason %u.\n", toast, params.reason );
+-            if (args)
+-            {
+-                args->vtbl = dismissed_args_vtbl;
+-                args->ref = 1;
+-                args->iid = &IID_IToastDismissedEventArgs_local;
+-                args->name = L"Windows.UI.Notifications.ToastDismissedEventArgs";
+-                /* freedesktop reasons: 1 expired, 2 dismissed by the user, 3 closed by a call */
+-                args->reason = params.reason == 1 ? 2 /* TimedOut */ : params.reason == 3 ? 1 /* ApplicationHidden */ : 0;
+-                raise_toast_event( toast, EV_DISMISSED, args );
+-                args_Release( args );
+-            }
+-        }
+-        WindowsDeleteString( launch );
+-        toast_Release( &toast->slots[TOAST_MAIN] );
+-    }
+-}
+-
+-/* shows a toast on the desktop; FALSE when there's no notification service */
++/* Desktop toast popups are not available on this platform. The toast object, its
++ * content, events and history still work; showing/hiding on a desktop is a no-op. */
+ BOOL toast_show_desktop( void *notification )
+ {
+-    static INIT_ONCE listen_once = INIT_ONCE_STATIC_INIT;
+-    struct toast_slot *slot = notification;
+-    struct notify_show_params *params;
+-    struct toast *toast;
+-    void *list;
+-    HSTRING image = NULL, logo = NULL, launch = NULL;
+-    BOOL pending;
+-    UINT32 i, n = 0;
+-
+-    if (!notification || slot->vtbl != toast_vtbl) return FALSE;
+-    toast = slot->toast;
+-    InitOnceExecuteOnce( &unix_once, init_unix, NULL, NULL );
+-    if (!unix_ready || toast->suppress_popup || !(params = calloc( 1, sizeof(*params) ))) return FALSE;
+-
+-    /* the first text is the title, the others the body; an appLogoOverride image is the icon, another the picture */
+-    if ((list = select_nodes( toast->content, L"//text" )))
+-    {
+-        ((get_u32_fn)(*(void ***)list)[6])( list, &n );
+-        for (i = 0; i < n; i++)
+-        {
+-            typedef HRESULT (WINAPI *get_text_fn)( void *, HSTRING * );
+-            static const GUID IID_IXmlNodeSerializer = {0x5cc5b382,0xe6dd,0x4991,{0xab,0xef,0x06,0xd8,0xd2,0xe7,0xbd,0x0c}};
+-            void *node = NULL, *serializer;
+-            HSTRING text = NULL;
+-
+-            if (FAILED(((idx_obj_fn)(*(void ***)list)[7])( list, i, &node )) || !node) continue;
+-            if (SUCCEEDED(IUnknown_QueryInterface( (IUnknown *)node, &IID_IXmlNodeSerializer, &serializer )))
+-            {
+-                ((get_text_fn)(*(void ***)serializer)[7])( serializer, &text );
+-                IUnknown_Release( (IUnknown *)serializer );
+-            }
+-            IUnknown_Release( (IUnknown *)node );
+-            if (WindowsGetStringLen( text ))
+-            {
+-                UINT32 len;
+-                const WCHAR *s = WindowsGetStringRawBuffer( text, &len );
+-                if (!params->summary[0]) utf8( s, len, params->summary, sizeof(params->summary) );
+-                else
+-                {
+-                    size_t used = strlen( params->body );
+-                    if (used) lstrcpynA( params->body + used, "\n", sizeof(params->body) - used ), used++;
+-                    utf8( s, len, params->body + used, sizeof(params->body) - used );
+-                }
+-            }
+-            WindowsDeleteString( text );
+-        }
+-        IUnknown_Release( (IUnknown *)list );
+-    }
+-    if ((list = select_nodes( toast->content, L"//image" )))
+-    {
+-        ((get_u32_fn)(*(void ***)list)[6])( list, &n );
+-        for (i = 0; i < n; i++)
+-        {
+-            void *node = NULL;
+-            HSTRING placement, src;
+-
+-            if (FAILED(((idx_obj_fn)(*(void ***)list)[7])( list, i, &node )) || !node) continue;
+-            placement = attribute( node, L"placement" );
+-            src = attribute( node, L"src" );
+-            if (!wcscmp( WindowsGetStringRawBuffer( placement, NULL ), L"appLogoOverride" ) && !logo) logo = src;
+-            else if (!image) image = src;
+-            else WindowsDeleteString( src );
+-            WindowsDeleteString( placement );
+-            IUnknown_Release( (IUnknown *)node );
+-        }
+-        IUnknown_Release( (IUnknown *)list );
+-    }
+-    if ((list = select_nodes( toast->content, L"/toast" )))
+-    {
+-        void *node = NULL;
+-        if (SUCCEEDED(((idx_obj_fn)(*(void ***)list)[7])( list, 0, &node )) && node)
+-        {
+-            launch = attribute( node, L"launch" );
+-            IUnknown_Release( (IUnknown *)node );
+-        }
+-        IUnknown_Release( (IUnknown *)list );
+-    }
+-
+-    app_name( params->app_name, sizeof(params->app_name) );
+-    image_path( logo, params->icon, sizeof(params->icon) );
+-    image_path( image, params->image, sizeof(params->image) );
+-    if (!params->icon[0]) package_logo( params->icon, sizeof(params->icon) );
+-    if (!params->summary[0]) lstrcpynA( params->summary, params->app_name, sizeof(params->summary) );
+-    params->timeout_ms = -1;
+-    WindowsDeleteString( image );
+-    WindowsDeleteString( logo );
+-
+-    if (WINE_UNIX_CALL( unix_notify_show, params ) || !params->id)
+-    {
+-        WindowsDeleteString( launch );
+-        free( params );
+-        return FALSE;
+-    }
+-    TRACE( "toast %p is notification %u.\n", toast, params->id );
+-
+-    EnterCriticalSection( &shown_cs );
+-    for (i = 0; i < ARRAY_SIZE(shown); i++) if (!shown[i].toast) break;
+-    if (i == ARRAY_SIZE(shown))
+-    {
+-        /* forget the oldest */
+-        toast_Release( &shown[0].toast->slots[TOAST_MAIN] );
+-        WindowsDeleteString( shown[0].launch );
+-        memmove( &shown[0], &shown[1], sizeof(shown) - sizeof(shown[0]) );
+-        i = ARRAY_SIZE(shown) - 1;
+-    }
+-    shown[i].id = params->id;
+-    shown[i].toast = toast;
+-    shown[i].launch = launch;
+-    toast_AddRef( &toast->slots[TOAST_MAIN] );
+-    LeaveCriticalSection( &shown_cs );
+-    free( params );
+-
+-    if (InitOnceBeginInitialize( &listen_once, 0, &pending, NULL ) && pending)
+-    {
+-        HANDLE thread = CreateThread( NULL, 0, listen_thread, NULL, 0, NULL );
+-        if (thread) CloseHandle( thread );
+-        InitOnceComplete( &listen_once, 0, NULL );
+-    }
+-    return TRUE;
++    return FALSE;
+ }
+ 
+-/* ToastNotifier.Hide: the notification goes from the desktop */
+ void toast_hide_desktop( void *notification )
+ {
+-    struct toast_slot *slot = notification;
+-    struct notify_close_params params = {0};
+-    UINT32 i;
+-
+-    if (!notification || slot->vtbl != toast_vtbl || !unix_ready) return;
+-    EnterCriticalSection( &shown_cs );
+-    for (i = 0; i < ARRAY_SIZE(shown); i++) if (shown[i].toast == slot->toast) params.id = shown[i].id;
+-    LeaveCriticalSection( &shown_cs );
+-    if (params.id) WINE_UNIX_CALL( unix_notify_close, &params );
+ }
+ 
+-/* ToastNotificationHistory's Remove, RemoveGroup and Clear: the app's notifications with that tag (and group), in that
+- * group, or all of them, go from the desktop. A NULL tag matches any; so does a NULL group with any_group (an empty
+- * one is a NULL HSTRING too). */
+ void toast_remove_desktop( HSTRING tag, HSTRING group, BOOL any_group )
+ {
+-    UINT32 ids[ARRAY_SIZE(shown)], count = 0, i;
+-    struct notify_close_params params = {0};
+-    INT32 order;
+-
+-    if (!unix_ready) return;
+-    EnterCriticalSection( &shown_cs );
+-    for (i = 0; i < ARRAY_SIZE(shown); i++)
+-    {
+-        if (!shown[i].toast) continue;
+-        if (tag && (WindowsCompareStringOrdinal( shown[i].toast->tag, tag, &order ) || order)) continue;
+-        if ((group || !any_group) && (WindowsCompareStringOrdinal( shown[i].toast->group, group, &order ) || order)) continue;
+-        ids[count++] = shown[i].id;
+-    }
+-    LeaveCriticalSection( &shown_cs );
+-    for (i = 0; i < count; i++)
+-    {
+-        params.id = ids[i];
+-        WINE_UNIX_CALL( unix_notify_close, &params );
+-    }
+-    TRACE( "tag %s, group %s: %u closed.\n", debugstr_hstring( tag ), debugstr_hstring( group ), count );
+ }

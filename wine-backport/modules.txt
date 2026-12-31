@@ -1,0 +1,37 @@
+# i386 PE modules built by tools/uwp/build-pe-linux.sh
+# Built from the EmuPC 2.1.4 Wine 11.4 fork tree with wine-backport/patches/emupc:
+combase
+kernelbase
+shcore
+msxml3
+xaudio2_8
+# Built from the wine-pogue (Wine 12.0-rc3 + 1228 patches) tree with overlay patches/files:
+twinapi.appcore
+windows.ui.xaml
+windows.ui
+windows.storage.applicationdata
+windows.storage
+windows.applicationmodel
+windows.web
+wpnapps
+wintypes
+cryptowinrt
+microsoft.xbox
+geolocation
+threadpoolwinrt
+windows.system.profile.systemid
+windows.security.authentication.onlineid
+windows.security.credentials.ui.userconsentverifier
+windows.ui.core.textinput
+windows.devices.enumeration
+windows.globalization
+windows.graphics
+windows.networking
+windows.networking.connectivity
+windows.networking.hostname
+windows.media
+windows.media.devices
+windows.media.mediacontrol
+windows.media.playback.mediaplayer
+uwpweb
+bcrypt

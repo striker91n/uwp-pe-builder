@@ -1,0 +1,148 @@
+diff --git a/src/dxgi/dxgi_factory.cpp b/src/dxgi/dxgi_factory.cpp
+index 5a47e00..98e8216 100644
+--- a/src/dxgi/dxgi_factory.cpp
++++ b/src/dxgi/dxgi_factory.cpp
+@@ -13,6 +13,10 @@
+  * in, as winemetal's unix side finds build/madeira_cfg.h). */
+ #include "../../../madeira-d3d12/src/pe/madeira_graphics_entry.h"
+ #include <atomic>
++#include <cstdlib>
++#include <cstring>
++#include <mutex>
++#include <string>
+ 
+ namespace dxmt {
+ 
+@@ -27,6 +31,57 @@ HRESULT CreateVkSwapChain(IDXGIFactory1 *pFactory, IUnknown *pDevice,
+                           const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *pFullscreenDesc,
+                           IDXGIOutput *pRestrictToOutput, IDXGISwapChain1 **ppSwapChain);
+ 
++namespace {
++
++/* ICoreWindowInterop {45D64A29-A63E-4CB6-B498-5781D298CB4F} (corewindow.h).
++ * It derives from IUnknown, so get_WindowHandle is slot 3 and
++ * put_MessageHandled slot 4; the vtable is declared by hand because the
++ * interface is not in the mingw headers used for the i386 build. */
++const GUID IID_ICoreWindowInterop_dxmt = {
++    0x45d64a29, 0xa63e, 0x4cb6, {0xb4, 0x98, 0x57, 0x81, 0xd2, 0x98, 0xcb, 0x4f}};
++
++struct core_window_interop_vtbl {
++  HRESULT(STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
++  ULONG(STDMETHODCALLTYPE *AddRef)(void *);
++  ULONG(STDMETHODCALLTYPE *Release)(void *);
++  HRESULT(STDMETHODCALLTYPE *get_WindowHandle)(void *, HWND *);
++  HRESULT(STDMETHODCALLTYPE *put_MessageHandled)(void *, BYTE);
++};
++
++struct core_window_interop {
++  const core_window_interop_vtbl *lpVtbl;
++};
++
++/* The Wine CoreWindow host registers the top-level window under this class
++ * and names the XAML SwapChainPanel's child window in this property. */
++constexpr const wchar_t *kCoreWindowClass = L"WineCoreWindow";
++constexpr const wchar_t *kSwapChainPanelProp = L"WineUwpSwapChainPanel";
++
++HWND find_process_core_window() {
++  HWND w = nullptr, found = nullptr;
++  DWORD pid = 0;
++  while ((w = FindWindowExW(nullptr, w, kCoreWindowClass, nullptr))) {
++    GetWindowThreadProcessId(w, &pid);
++    if (pid == GetCurrentProcessId()) {
++      found = w;
++      break;
++    }
++  }
++  return found;
++}
++
++void log_swapchain_desc(const char *tag, const char *how, HWND hwnd,
++                        const DXGI_SWAP_CHAIN_DESC1 *desc) {
++  Logger::info(str::format(
++      tag, " how=", how, " hwnd=", (void *)hwnd, " asked=", desc->Width, "x",
++      desc->Height, " fmt=", (unsigned)desc->Format,
++      " buffers=", desc->BufferCount, " effect=", (unsigned)desc->SwapEffect,
++      " scaling=", (unsigned)desc->Scaling, " alpha=", (unsigned)desc->AlphaMode,
++      " usage=", (unsigned)desc->BufferUsage, " flags=", (unsigned)desc->Flags));
++}
++
++} // namespace
++
+ class MTLDXGIFactory : public MTLDXGIObject<IDXGIFactory7> {
+ 
+ public:
+@@ -163,18 +218,70 @@ public:
+       IUnknown *pDevice, IUnknown *pWindow, const DXGI_SWAP_CHAIN_DESC1 *pDesc,
+       IDXGIOutput *pRestrictToOutput, IDXGISwapChain1 **ppSwapChain) override {
+     InitReturnPtr(ppSwapChain);
++    if (!ppSwapChain || !pDevice || !pWindow || !pDesc)
++      return DXGI_ERROR_INVALID_CALL;
+ 
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++    /* A UWP CoreWindow swapchain: get the CoreWindow's HWND through
++     * ICoreWindowInterop::get_WindowHandle and present there, the same
++     * HWND swapchain path every other window uses. In EmuPC's game mode
++     * every HWND presents to the one game CAMetalLayer. */
++    core_window_interop *interop = nullptr;
++    HRESULT hr = pWindow->QueryInterface(
++        IID_ICoreWindowInterop_dxmt, reinterpret_cast<void **>(&interop));
++    if (FAILED(hr) || !interop) {
++      Logger::warn("[corewindow] CoreWindow has no ICoreWindowInterop");
++      return DXGI_ERROR_INVALID_CALL;
++    }
++    HWND hwnd = nullptr;
++    hr = interop->lpVtbl->get_WindowHandle(interop, &hwnd);
++    interop->lpVtbl->Release(interop);
++    if (FAILED(hr) || !hwnd) {
++      Logger::warn(str::format("[corewindow] CoreWindow has no HWND yet hr=",
++                               (unsigned long)hr));
++      return DXGI_ERROR_INVALID_CALL;
++    }
++    log_swapchain_desc("[corewindow] swapchain", "forcorewindow", hwnd, pDesc);
++    return CreateSwapChainForHwnd(pDevice, hwnd, pDesc, nullptr,
++                                  pRestrictToOutput, ppSwapChain);
+   }
+ 
+   HRESULT STDMETHODCALLTYPE CreateSwapChainForComposition(
+       IUnknown *pDevice, const DXGI_SWAP_CHAIN_DESC1 *pDesc,
+       IDXGIOutput *pRestrictToOutput, IDXGISwapChain1 **ppSwapChain) override {
+     InitReturnPtr(ppSwapChain);
++    if (!ppSwapChain || !pDevice || !pDesc)
++      return DXGI_ERROR_INVALID_CALL;
+ 
+-    ERR("Not implemented");
+-    return E_NOTIMPL;
++    /* A XAML SwapChainPanel's composition swapchain. EmuPC's Wine CoreWindow
++     * host registers the top-level window class WineCoreWindow; the XAML
++     * SwapChainPanel (when one exists) is a child window named by the
++     * WineUwpSwapChainPanel property on it. Present to the CoreWindow
++     * top-level by default so input/geometry stay on the top-level; the panel
++     * child can be selected with MADEIRA_DXGI_COMPOSITION_TARGET=panel. */
++    HWND core = find_process_core_window();
++    if (!core) {
++      Logger::warn("[composition] no WineCoreWindow in this process");
++      return E_NOTIMPL;
++    }
++    HWND target = core;
++    const char *which = "core";
++    const char *want = std::getenv("MADEIRA_DXGI_COMPOSITION_TARGET");
++    if (want && !std::strcmp(want, "panel")) {
++      HWND panel = (HWND)GetPropW(core, kSwapChainPanelProp);
++      if (panel && IsWindow(panel)) {
++        target = panel;
++        which = "panel";
++      } else {
++        Logger::warn("[composition] MADEIRA_DXGI_COMPOSITION_TARGET=panel: no "
++                     "WineUwpSwapChainPanel window yet, using the CoreWindow");
++      }
++    }
++    log_swapchain_desc("[composition] swapchain", which, target, pDesc);
++    DXGI_SWAP_CHAIN_DESC1 desc = *pDesc;
++    desc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
++    desc.Scaling = DXGI_SCALING_STRETCH;
++    return CreateSwapChainForHwnd(pDevice, target, &desc, nullptr,
++                                  pRestrictToOutput, ppSwapChain);
+   }
+ 
+   HRESULT STDMETHODCALLTYPE EnumAdapters(UINT Adapter,

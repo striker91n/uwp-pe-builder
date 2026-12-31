@@ -1,0 +1,23 @@
+# Build/scratch outputs — never commit binaries, IPAs, base sources or logs.
+src/
+base/
+dist/
+wine-pogue-src/
+*.ipa
+*.appx
+*.msix
+*.msixbundle
+*.log
+*.tmp
+*.part
+__pycache__/
+*.pyc
+.DS_Store
+__MACOSX/
+private/
+.ccache/
+.ccache-*/
+# Game-derived setup outputs stay Private (generate from public metadata/scripts).
+setup/asphalt8-winrt-classes.reg
+setup/uwp-*.components
+setup/__pycache__/
