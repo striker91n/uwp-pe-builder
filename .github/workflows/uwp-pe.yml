@@ -277,6 +277,7 @@ jobs:
       CCACHE_SLOPPINESS: time_macros,include_file_mtime,include_file_ctime
       CC: ccache clang
       CXX: ccache clang++
+      DXMT_RECONFIGURE: "1"
     steps:
       - uses: actions/checkout@v4
         with:
